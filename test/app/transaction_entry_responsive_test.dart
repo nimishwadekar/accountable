@@ -56,7 +56,7 @@ void main() {
       expect(dialogContent, findsOneWidget);
       expect(tester.getRect(dialogContent).width, 390);
       expect(find.text(longName), findsOneWidget);
-      expect(find.text('Dining'), findsWidgets);
+      expect(find.text('Food & Drinks'), findsWidgets);
       expect(find.text('New Transaction'), findsOneWidget);
       expect(find.text('Create Template'), findsOneWidget);
       expect(

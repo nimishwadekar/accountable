@@ -28,7 +28,7 @@ void main() {
 
     expect(currencies, hasLength(2));
     expect(accounts, hasLength(5));
-    expect(categories, hasLength(15));
+    expect(categories, hasLength(30));
     expect(tags, hasLength(1));
     expect(transactions, hasLength(8));
     expect(rates, hasLength(6));

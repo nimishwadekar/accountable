@@ -1,17 +1,31 @@
 category_id,category_name,allowed_transaction_types
 housing,Housing,"expense,reimbursement"
 bills,Bills,"expense,reimbursement"
-food_drink,Dining,"expense,reimbursement"
+food_drink,Food & Drinks,"expense,reimbursement"
 groceries,Groceries,"expense,reimbursement"
 transport,Transport,"expense,reimbursement"
 travel,Travel,"expense,reimbursement"
 health,Health,"expense,reimbursement"
+personal_care,Personal Care,"expense,reimbursement"
 nightlife,Nightlife,"expense,reimbursement"
-gifts,Gifts,"expense,reimbursement"
 shopping,Shopping,"expense,reimbursement"
-financial_fees,Financial Fees,"expense,reimbursement"
 entertainment,Entertainment,"expense,reimbursement"
-other,Other,"expense,reimbursement"
-general,General,transfer
-, ,
+education,Education,"expense,reimbursement"
+gifts,Gifts,"expense,reimbursement"
+financial_fees,Financial Fees,"expense,reimbursement"
+government_fees,Government Fees,"expense,reimbursement"
+taxes,Taxes,expense
+donation,Donation,expense
+lending,Lending,"expense,reimbursement,income"
+remittance,Remittance,"expense,transfer"
+other,Other,"expense,reimbursement,income"
 salary,Salary,income
+401k,401(k) Contribution,income
+interest,Interest,income
+tax_refund,Tax Refund,income
+sale,Sale,income
+general,General,transfer
+loan_repayment,Loan Repayment,transfer
+emergency_fund,Emergency Fund,transfer
+credit_repayment,Credit Repayment,transfer
+account_closure,Account Closure,transfer

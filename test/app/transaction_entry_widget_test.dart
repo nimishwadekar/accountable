@@ -92,7 +92,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Dining'), findsOneWidget);
+      expect(find.text('Food & Drinks'), findsOneWidget);
       expect(find.text('INCOME'), findsOneWidget);
       expect(find.text('New Transaction'), findsOneWidget);
       expect(find.text('Create Template'), findsOneWidget);

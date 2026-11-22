@@ -138,10 +138,10 @@ void main() {
       await tester.pump();
 
       expect(find.text('reimbur'), findsOneWidget);
-      expect(find.text('Dining · Boston'), findsOneWidget);
+      expect(find.text('Food & Drinks · Boston'), findsOneWidget);
       expect(find.text('Chase Checking'), findsOneWidget);
       expect(find.text(r'+$ 10.00'), findsOneWidget);
-      final metadata = tester.getRect(find.text('Dining · Boston'));
+      final metadata = tester.getRect(find.text('Food & Drinks · Boston'));
       final account = tester.getRect(find.text('Chase Checking'));
       final amount = tester.getRect(find.text(r'+$ 10.00'));
       final card = tester.getRect(find.byType(InkWell));
@@ -149,7 +149,7 @@ void main() {
       expect(account.top - metadata.bottom, closeTo(1, 0.5));
       expect(
         tester.widget<Text>(find.text('Chase Checking')).style,
-        tester.widget<Text>(find.text('Dining · Boston')).style,
+        tester.widget<Text>(find.text('Food & Drinks · Boston')).style,
       );
       expect(amount.left, greaterThan(card.center.dx));
       expect(amount.right, lessThan(card.right));
@@ -283,7 +283,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('reimbur'), findsOneWidget);
-      expect(find.text('Dining · Boston'), findsOneWidget);
+      expect(find.text('Food & Drinks · Boston'), findsOneWidget);
       expect(find.text('Chase Checking'), findsOneWidget);
       expect(find.text(r'+$ 10.00'), findsOneWidget);
       final row = tester.getRect(find.byType(TransactionListRow));
