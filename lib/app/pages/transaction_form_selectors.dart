@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../data/data.dart';
+import '../formatters.dart';
 import '../theme/design_tokens.dart';
+import 'account_balance_row.dart';
 import 'account_tree_guide.dart';
 import 'account_visuals.dart';
 import 'category_visuals.dart';
@@ -10,6 +12,18 @@ class CategoryChoice {
   const CategoryChoice(this.id);
 
   final String? id;
+}
+
+/// The balance an entry form should show for an account: the parent's own
+/// ledger balance (its unallocated bucket) or a vault's own balance, and the
+/// latest manual valuation for valuation accounts.
+Money? entryAccountBalance(AppDataSnapshot data, Account account) {
+  if (account.isValuationAccount) {
+    final valuations = data.manualValuationsByAccountId[account.id];
+    if (valuations == null || valuations.isEmpty) return null;
+    return valuations.last.value;
+  }
+  return data.ledgerBalances[account.id];
 }
 
 class TransactionAccountSelector extends StatelessWidget {
@@ -177,6 +191,7 @@ class _AccountSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final currency = data.currenciesById[account.currencyId];
+    final balance = forEntry ? entryAccountBalance(data, account) : null;
     return Row(
       children: [
         AccountVisualIcon(account: account, currencies: data.currenciesById),
@@ -184,10 +199,20 @@ class _AccountSummary extends StatelessWidget {
         Expanded(
           child: Text(accountSelectionLabel(account, data, forEntry: forEntry)),
         ),
-        Text(
-          currency?.id ?? account.currencyId,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
+        if (balance != null)
+          Text(
+            formatMoney(balance, data.currenciesById),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: amountColor(context, balance.minorUnits),
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          )
+        else
+          Text(
+            currency?.id ?? account.currencyId,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
       ],
     );
   }
@@ -246,41 +271,63 @@ class _AccountPicker extends StatelessWidget {
     ];
     final colorScheme = Theme.of(context).colorScheme;
 
-    Widget tile(Account account, {required bool isChild}) => ListTile(
-      visualDensity: isChild ? VisualDensity.compact : null,
-      contentPadding: EdgeInsetsDirectional.only(
-        start: isChild ? AppSpacing.sm : AppSpacing.md,
-        end: AppSpacing.md,
-      ),
-      leading: AccountVisualIcon(
-        account: account,
-        currencies: data.currenciesById,
-        size: isChild ? 20 : null,
-      ),
-      title: Text(
-        accountSelectionLabel(
-          account,
-          data,
-          forEntry: forEntry,
-          includeParent: !ids.contains(account.parentAccountId),
+    Widget tile(Account account, {required bool isChild}) {
+      final balance = forEntry ? entryAccountBalance(data, account) : null;
+      return ListTile(
+        visualDensity: isChild ? VisualDensity.compact : null,
+        contentPadding: EdgeInsetsDirectional.only(
+          start: isChild ? AppSpacing.sm : AppSpacing.md,
+          end: AppSpacing.md,
         ),
-        style: isChild ? Theme.of(context).textTheme.bodyMedium : null,
-      ),
-      subtitle: isChild
-          ? null
-          : Text(
-              [
-                account.currencyId,
-                if (_accountTypeLabel(account).isNotEmpty)
-                  _accountTypeLabel(account),
-              ].join(' · '),
-            ),
-      trailing: account.id == selectedId ? const Icon(Icons.check) : null,
-      tileColor: account.id == selectedId
-          ? colorScheme.secondaryContainer
-          : null,
-      onTap: () => Navigator.of(context).pop(account.id),
-    );
+        leading: AccountVisualIcon(
+          account: account,
+          currencies: data.currenciesById,
+          size: isChild ? 20 : null,
+        ),
+        title: Text(
+          accountSelectionLabel(
+            account,
+            data,
+            forEntry: forEntry,
+            includeParent: !ids.contains(account.parentAccountId),
+          ),
+          style: isChild ? Theme.of(context).textTheme.bodyMedium : null,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: isChild
+            ? null
+            : Text(
+                [
+                  account.currencyId,
+                  if (_accountTypeLabel(account).isNotEmpty)
+                    _accountTypeLabel(account),
+                ].join(' · '),
+              ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (balance != null)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: AppSpacing.sm),
+                child: Text(
+                  formatMoney(balance, data.currenciesById),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: amountColor(context, balance.minorUnits),
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            if (account.id == selectedId) const Icon(Icons.check),
+          ],
+        ),
+        tileColor: account.id == selectedId
+            ? colorScheme.secondaryContainer
+            : null,
+        onTap: () => Navigator.of(context).pop(account.id),
+      );
+    }
 
     return SafeArea(
       child: ConstrainedBox(

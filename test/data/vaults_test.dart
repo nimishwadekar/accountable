@@ -390,6 +390,45 @@ void main() {
   );
 
   testWidgets(
+    'entry account picker shows balances while selecting and after selection',
+    (tester) async {
+      final data = _data(transactions: [_move('fund', 25000)]);
+      String? selectedId = 'checking';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => TransactionAccountSelector(
+                label: 'Source',
+                value: selectedId,
+                accounts: data.entryFormAccounts,
+                data: data,
+                onChanged: (value) => setState(() => selectedId = value),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Checking'), findsOneWidget);
+      expect(find.text(r'$ 20.00'), findsOneWidget);
+
+      await tester.tap(find.text('Checking'));
+      await tester.pumpAndSettle();
+      expect(find.text('Savings · Unallocated'), findsOneWidget);
+      expect(find.text(r'$ 750.00'), findsOneWidget);
+      expect(find.text(r'$ 250.00'), findsOneWidget);
+      // Once on the picker tile and once in the summary chip behind the sheet.
+      expect(find.text(r'$ 20.00'), findsNWidgets(2));
+
+      await tester.tap(find.text('Travel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Travel · Savings'), findsOneWidget);
+      expect(find.text(r'$ 250.00'), findsOneWidget);
+      expect(find.text('Select account'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'parent transaction filter includes direct vault entries and shows transfers once',
     (tester) async {
       SharedPreferencesAsyncPlatform.instance =
