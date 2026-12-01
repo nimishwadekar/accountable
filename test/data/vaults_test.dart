@@ -355,6 +355,34 @@ void main() {
     },
   );
 
+  testWidgets('hides a zero Unallocated row and keeps the vault breakdown', (
+    tester,
+  ) async {
+    // The vault holds the entire savings balance, so the parent's own
+    // ledger bucket is zero.
+    final data = _data(transactions: [_move('fund', 100000)]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: CashAccountsSection(data: data)),
+      ),
+    );
+    expect(find.text('Savings'), findsOneWidget);
+    expect(find.text('Travel'), findsOneWidget);
+    // The parent total and the vault row both show the full balance.
+    expect(find.text(r'$ 1,000.00'), findsNWidgets(2));
+    expect(find.text('Unallocated'), findsNothing);
+    expect(find.text(r'$ 0.00'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('account-tree-guide')),
+      findsOneWidget,
+      reason: 'The lone vault row takes the corner guide.',
+    );
+    expect(
+      find.byKey(const ValueKey('account-group-child-savings')),
+      findsNothing,
+    );
+  });
+
   testWidgets(
     'entry picker indents vaults and labels only the parent Unallocated',
     (tester) async {

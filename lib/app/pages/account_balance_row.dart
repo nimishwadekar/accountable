@@ -52,6 +52,10 @@ class AccountGroupBalanceRow extends StatelessWidget {
     // With no visible vault there is nothing to break down; the parent keeps
     // showing the physical total.
     if (visibleVaults.isEmpty) return row;
+    // A zero unallocated bucket adds no information; show only the funded
+    // components. An unknown balance stays visible rather than hiding state.
+    final unallocated = data.ledgerBalances[account.id];
+    final showUnallocated = unallocated == null || unallocated.minorUnits != 0;
 
     Widget childRow(Account account, String? label, {required bool isLast}) =>
         Stack(
@@ -86,9 +90,14 @@ class AccountGroupBalanceRow extends StatelessWidget {
           padding: const EdgeInsetsDirectional.only(start: AppSpacing.md),
           child: Column(
             children: [
-              for (final vault in visibleVaults)
-                childRow(vault, null, isLast: false),
-              childRow(account, 'Unallocated', isLast: true),
+              for (final (index, vault) in visibleVaults.indexed)
+                childRow(
+                  vault,
+                  null,
+                  isLast: !showUnallocated && index == visibleVaults.length - 1,
+                ),
+              if (showUnallocated)
+                childRow(account, 'Unallocated', isLast: true),
             ],
           ),
         ),
