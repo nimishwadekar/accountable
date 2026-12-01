@@ -31,6 +31,12 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # citysim is a nested Flutter package in this repo; analyze resolves it
+      # from its own package config, which only exists after its own pub get.
+      - name: Install citysim dependencies
+        run: flutter pub get
+        working-directory: citysim
+
       - name: Analyze Dart code
         run: flutter analyze
 
