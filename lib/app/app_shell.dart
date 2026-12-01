@@ -89,7 +89,11 @@ class AppShell extends StatefulWidget {
   final ValueChanged<bool>? onTransactionFormActiveChanged;
   final bool migrationAssistance;
   final Future<AppDataSnapshot> Function()? onRebuildDailyTables;
-  final Future<AppDataSnapshot> Function()? onReconcileDailyTables;
+  final Future<AppDataSnapshot> Function({
+    bool forceReload,
+    bool repairHistory,
+  })?
+  onReconcileDailyTables;
   final Future<MigrationBatchStatus> Function()?
   onFinalizeMigrationTransactions;
   final Future<MigrationExecutionResult> Function()? onMigrateTransactions;
@@ -656,8 +660,12 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _reloadData() async {
     final reconcile = widget.onReconcileDailyTables;
+    // User-initiated refresh: download fresh data first, then run the cheap
+    // maintenance pass over it instead of a full-history recompute.
     final future = _observeMilestoneState(
-      reconcile == null ? widget.dataRepository.reload() : reconcile(),
+      reconcile == null
+          ? widget.dataRepository.reload()
+          : reconcile(forceReload: true),
     );
     setState(() {
       _snapshotFuture = future;
@@ -757,19 +765,21 @@ class _AppShellState extends State<AppShell> {
   Future<void> _handleTransactionsAdded(List<Transaction> transactions) async {
     var saved = false;
     try {
-      Future<AppDataSnapshot> write() async {
-        await widget.dataRepository.reload();
-        return widget.dataRepository.addTransactions(transactions);
-      }
-
+      // addTransactions validates against the session snapshot and merges
+      // the append locally, so saving re-reads nothing. The repository cache
+      // is kept current by every write and maintenance pass this session.
       final savedSnapshot = widget.restrictedStartup
-          ? await write()
-          : await _writeCoordinator.run(write);
+          ? await widget.dataRepository.addTransactions(transactions)
+          : await _writeCoordinator.run(
+              () => widget.dataRepository.addTransactions(transactions),
+            );
       saved = true;
       final reconcile = widget.onReconcileDailyTables;
       final finalSnapshot = widget.restrictedStartup || reconcile == null
           ? savedSnapshot
-          : await reconcile();
+          : await reconcile(
+              repairHistory: _needsHistoryRepair(savedSnapshot, transactions),
+            );
       if (!mounted) return;
       setState(() {
         _snapshotFuture = _observeMilestoneState(
@@ -788,19 +798,19 @@ class _AppShellState extends State<AppShell> {
   Future<void> _handleTransactionAdded(Transaction transaction) async {
     var saved = false;
     try {
-      Future<AppDataSnapshot> write() async {
-        await widget.dataRepository.reload();
-        return widget.dataRepository.addTransaction(transaction);
-      }
-
+      // See _handleTransactionsAdded: the write path re-reads nothing.
       final savedSnapshot = widget.restrictedStartup
-          ? await write()
-          : await _writeCoordinator.run(write);
+          ? await widget.dataRepository.addTransaction(transaction)
+          : await _writeCoordinator.run(
+              () => widget.dataRepository.addTransaction(transaction),
+            );
       saved = true;
       final reconcile = widget.onReconcileDailyTables;
       final finalSnapshot = widget.restrictedStartup || reconcile == null
           ? savedSnapshot
-          : await reconcile();
+          : await reconcile(
+              repairHistory: _needsHistoryRepair(savedSnapshot, [transaction]),
+            );
       if (!mounted) return;
       setState(() {
         _snapshotFuture = _observeMilestoneState(
@@ -814,6 +824,20 @@ class _AppShellState extends State<AppShell> {
       }
       rethrow;
     }
+  }
+
+  /// A write dated within the processed range changes derived rows that
+  /// already exist, which only the full reconcile pass can correct. Anything
+  /// newer is covered by the next catch-up.
+  bool _needsHistoryRepair(
+    AppDataSnapshot snapshot,
+    List<Transaction> transactions,
+  ) {
+    final checkpoint = snapshot.dailyProcessedThrough;
+    if (checkpoint == null) return true;
+    return transactions.any(
+      (transaction) => !transaction.date.isAfter(checkpoint),
+    );
   }
 
   Future<void> _reloadDataWithoutReconciliation() async {
@@ -836,9 +860,10 @@ class _AppShellState extends State<AppShell> {
       final result = await widget.onMigrateTransactions!.call();
       migrated = !result.wasAlreadyMigrated;
       final reconcile = widget.onReconcileDailyTables;
+      // Migrated rows land throughout history, so repair it in full.
       final future = reconcile == null
           ? _loadSnapshotAndUpdateMilestones(reload: true)
-          : _observeMilestoneState(reconcile());
+          : _observeMilestoneState(reconcile(repairHistory: true));
       setState(() {
         _snapshotFuture = future;
       });

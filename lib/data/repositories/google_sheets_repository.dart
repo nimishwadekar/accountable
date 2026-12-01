@@ -10,6 +10,7 @@ import '../sources/google_sheets_api.dart';
 import '../table_schema.dart';
 import 'account_closure_validator.dart';
 import 'data_load_exception.dart';
+import 'daily_maintenance_result.dart';
 import 'display_preference_manager.dart';
 import 'data_validation_failure.dart';
 import 'transaction_write_validator.dart';
@@ -61,6 +62,25 @@ class GoogleSheetsAppDataRepository implements AppDataRepository {
     final snapshot = await _loadFreshSnapshot();
     _cachedSnapshot = snapshot;
     return snapshot;
+  }
+
+  /// Adopts the final derived-table state from a daily maintenance pass
+  /// without re-reading the spreadsheet. The maintenance service serialized
+  /// exactly these rows, so the adopted snapshot matches what a reload would
+  /// parse while skipping a full download.
+  Future<AppDataSnapshot> adoptDailyTables(
+    DailyMaintenanceResult result,
+  ) async {
+    final current = await load();
+    final adopted = current.withDailyHistory(
+      exchangeRates: result.exchangeRates,
+      dailyAccountBalances: result.dailyAccountBalances,
+      dailyNetWorth: result.dailyNetWorth,
+      metadata: result.metadata,
+      dailyProcessedThrough: result.dailyProcessedThrough,
+    );
+    _cachedSnapshot = adopted;
+    return adopted;
   }
 
   @override

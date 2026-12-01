@@ -45,6 +45,7 @@ run_coverage transactions \
   test/data/transaction_template_test.dart \
   test/data/google_sheets_repository_test.dart \
   test/data/repositories_test.dart \
+  test/data/daily_history_adoption_test.dart \
   test/app/transaction_entry_widget_test.dart \
   test/app/transaction_entry_responsive_test.dart \
   test/app/transaction_builder_test.dart \

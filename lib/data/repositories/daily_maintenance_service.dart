@@ -7,6 +7,7 @@ import '../app_data_snapshot.dart';
 import '../models/models.dart';
 import '../sources/google_sheets_api.dart';
 import '../table_schema.dart';
+import 'daily_maintenance_result.dart';
 import 'google_sheets_repository.dart';
 
 class TransactionSavedHistoryRepairException implements Exception {
@@ -79,29 +80,50 @@ class DailyMaintenanceService {
     if (_ownsHttpClient) _httpClient.close();
   }
 
-  Future<void> catchUp({required DateTime yesterday}) async {
+  /// Appends derived rows for days after the checkpoint only. This is the
+  /// cheap launch-time pass: it costs one day of work when the checkpoint is
+  /// behind and nothing at all when it is current. It cannot correct rows
+  /// inside the processed range — use [reconcile] for that.
+  Future<DailyMaintenanceResult> catchUp({required DateTime yesterday}) async {
     _rateResponsesByDate.clear();
     final endDate = _dateOnly(yesterday);
     final processedThrough = _requireProcessedThrough();
-    if (!endDate.isAfter(processedThrough)) return;
+    final unchanged = DailyMaintenanceResult(
+      exchangeRates: data.exchangeRates,
+      dailyAccountBalances: data.dailyAccountBalances,
+      dailyNetWorth: data.dailyNetWorth,
+      metadata: data.metadata,
+      dailyProcessedThrough: processedThrough,
+      changed: false,
+    );
+    // Structural problems must surface even when the checkpoint is current,
+    // matching reconcile(): a launch must still offer the rebuild dialog.
     final rebuildReason = _rebuildRequiredReason;
     if (rebuildReason != null) {
       throw DailyHistoryRebuildRequiredException(rebuildReason);
     }
+    if (!endDate.isAfter(processedThrough)) return unchanged;
 
     final nextDate = processedThrough.add(const Duration(days: 1));
     final sourceStart = _earliestSourceDate;
     if (sourceStart == null) {
       await _writeProcessedThrough(endDate);
-      return;
+      return _resultFor(endDate);
     }
     final appendStart = nextDate.isBefore(sourceStart) ? sourceStart : nextDate;
     if (appendStart.isAfter(endDate)) {
       await _writeProcessedThrough(endDate);
-      return;
+      return _resultFor(endDate);
     }
 
+    await _prefetchRatesForRange(startDate: appendStart, endDate: endDate);
+    // Read the stored row IDs from the spreadsheet rather than the snapshot:
+    // a prior append may have written a partial tail after this snapshot was
+    // loaded, and duplicating a deterministic row ID would corrupt history.
     final existingIds = await _readDailyIds();
+    // _notAlreadyStored mutates these sets while deduping the appends, so the
+    // stored-tail check must run before any of those passes.
+    final storedTailIsKnown = _storedTailIsKnown(existingIds);
     final rates = <ExchangeRate>[...data.exchangeRates];
     final rateCandidates = <ExchangeRate>[];
     for (
@@ -180,7 +202,60 @@ class DailyMaintenanceService {
       ]);
     }
     await _writeProcessedThrough(endDate);
+    // The appended rows are exact, but the untouched tail is only known from
+    // the loaded snapshot. Filter the snapshot's rows to the IDs the
+    // spreadsheet actually holds so directly deleted tail rows are not
+    // duplicated, and flag a tail the snapshot never saw so the caller can
+    // re-read instead of adopting an incomplete view.
+    return DailyMaintenanceResult(
+      exchangeRates: [
+        for (final rate in data.exchangeRates)
+          if (existingIds['rates']!.contains(rate.id)) rate,
+        ...missingRates,
+      ],
+      dailyAccountBalances: [
+        for (final balance in data.dailyAccountBalances)
+          if (existingIds['balances']!.contains(balance.id)) balance,
+        ...missingBalances,
+      ],
+      dailyNetWorth: [
+        for (final value in data.dailyNetWorth)
+          if (existingIds['netWorth']!.contains(value.id)) value,
+        ...missingNetWorths,
+      ],
+      metadata: _metadataThrough(endDate),
+      dailyProcessedThrough: endDate,
+      changed: true,
+      adoptable: storedTailIsKnown,
+    );
   }
+
+  /// Whether every stored daily row ID appears in the loaded snapshot, so the
+  /// snapshot's rows plus this pass's appends describe the full spreadsheet.
+  bool _storedTailIsKnown(Map<String, Set<String>> existingIds) {
+    final knownRateIds = {for (final rate in data.exchangeRates) rate.id};
+    final knownBalanceIds = {
+      for (final balance in data.dailyAccountBalances) balance.id,
+    };
+    final knownNetWorthIds = {for (final value in data.dailyNetWorth) value.id};
+    return existingIds['rates']!.every(knownRateIds.contains) &&
+        existingIds['balances']!.every(knownBalanceIds.contains) &&
+        existingIds['netWorth']!.every(knownNetWorthIds.contains);
+  }
+
+  DailyMaintenanceResult _resultFor(DateTime endDate) => DailyMaintenanceResult(
+    exchangeRates: data.exchangeRates,
+    dailyAccountBalances: data.dailyAccountBalances,
+    dailyNetWorth: data.dailyNetWorth,
+    metadata: _metadataThrough(endDate),
+    dailyProcessedThrough: endDate,
+    changed: true,
+  );
+
+  Map<String, String> _metadataThrough(DateTime endDate) => {
+    ...data.metadata,
+    dailyProcessedThroughMetadataKey: _dateString(endDate),
+  };
 
   Future<void> rebuildNetWorth({
     required DateTime startDate,
@@ -222,7 +297,9 @@ class DailyMaintenanceService {
 
   /// Reconciles daily change-point rows against the current source snapshot.
   /// Missing rows within the processed range are interpreted as unchanged.
-  Future<bool> reconcile({DateTime? yesterday}) async {
+  /// This is the full-repair pass: it corrects existing rows when backdated
+  /// sources changed, at the cost of recomputing the whole history.
+  Future<DailyMaintenanceResult> reconcile({DateTime? yesterday}) async {
     _rateResponsesByDate.clear();
     final processedThrough = _requireProcessedThrough();
     final endDate = _dateOnly(
@@ -230,7 +307,14 @@ class DailyMaintenanceService {
     );
     final startDate = _earliestSourceDate;
     if (startDate == null || startDate.isAfter(endDate)) {
-      return false;
+      return DailyMaintenanceResult(
+        exchangeRates: data.exchangeRates,
+        dailyAccountBalances: data.dailyAccountBalances,
+        dailyNetWorth: data.dailyNetWorth,
+        metadata: data.metadata,
+        dailyProcessedThrough: processedThrough,
+        changed: false,
+      );
     }
     final rebuildReason = _rebuildRequiredReason;
     if (rebuildReason != null) {
@@ -310,7 +394,14 @@ class DailyMaintenanceService {
     if (ranges.isNotEmpty) await client.replaceRanges(ranges);
     final checkpointChanged = endDate.isAfter(processedThrough);
     if (checkpointChanged) await _writeProcessedThrough(endDate);
-    return ranges.isNotEmpty || checkpointChanged;
+    return DailyMaintenanceResult(
+      exchangeRates: mergedRates.rows,
+      dailyAccountBalances: mergedBalances.rows,
+      dailyNetWorth: mergedNetWorth.rows,
+      metadata: checkpointChanged ? _metadataThrough(endDate) : data.metadata,
+      dailyProcessedThrough: checkpointChanged ? endDate : processedThrough,
+      changed: ranges.isNotEmpty || checkpointChanged,
+    );
   }
 
   ({List<T> rows, bool changed}) _mergeDailyRows<T extends Object>({
@@ -515,7 +606,7 @@ class DailyMaintenanceService {
     ],
   });
 
-  Future<void> rebuild({DateTime? yesterday}) async {
+  Future<DailyMaintenanceResult> rebuild({DateTime? yesterday}) async {
     _rateResponsesByDate.clear();
     _requireProcessedThrough();
     final endDate = _dateOnly(
@@ -525,7 +616,14 @@ class DailyMaintenanceService {
     if (startDate == null || startDate.isAfter(endDate)) {
       await _clearDerivedTables();
       await _writeProcessedThrough(endDate);
-      return;
+      return DailyMaintenanceResult(
+        exchangeRates: const [],
+        dailyAccountBalances: const [],
+        dailyNetWorth: const [],
+        metadata: _metadataThrough(endDate),
+        dailyProcessedThrough: endDate,
+        changed: true,
+      );
     }
 
     final rates = <ExchangeRate>[];
@@ -551,12 +649,23 @@ class DailyMaintenanceService {
       endDate: endDate,
     );
 
+    final changedRates = _changedExchangeRates(rates);
+    final changedBalances = _changedBalances(balances);
+    final changedNetWorths = _changedNetWorth(netWorths);
     await _replaceDerivedTables(
-      rates: _changedExchangeRates(rates),
-      balances: _changedBalances(balances),
-      netWorth: _changedNetWorth(netWorths),
+      rates: changedRates,
+      balances: changedBalances,
+      netWorth: changedNetWorths,
     );
     await _writeProcessedThrough(endDate);
+    return DailyMaintenanceResult(
+      exchangeRates: changedRates,
+      dailyAccountBalances: changedBalances,
+      dailyNetWorth: changedNetWorths,
+      metadata: _metadataThrough(endDate),
+      dailyProcessedThrough: endDate,
+      changed: true,
+    );
   }
 
   Future<void> _clearDerivedTables() => client.replaceRanges({
@@ -570,19 +679,6 @@ class DailyMaintenanceService {
       RuntimeTableSchemas.dailyNetWorth.headers,
     ],
   });
-
-  Future<Map<String, Set<String>>> _readDailyIds() async {
-    final ranges = await client.batchReadRanges(const [
-      'DailyExchangeRates!A:A',
-      'DailyAccountBalances!A:A',
-      'DailyNetWorth!A:A',
-    ]);
-    return {
-      'rates': _ids(ranges['DailyExchangeRates!A:A']),
-      'balances': _ids(ranges['DailyAccountBalances!A:A']),
-      'netWorth': _ids(ranges['DailyNetWorth!A:A']),
-    };
-  }
 
   Future<List<ExchangeRate>> _ratesForDate(DateTime date) async {
     for (var offset = 0; offset <= 30; offset++) {
@@ -966,6 +1062,19 @@ class DailyMaintenanceService {
   }
 
   DateTime? get _earliestSourceDate => data.earliestTransactionDate;
+
+  Future<Map<String, Set<String>>> _readDailyIds() async {
+    final ranges = await client.batchReadRanges(const [
+      'DailyExchangeRates!A:A',
+      'DailyAccountBalances!A:A',
+      'DailyNetWorth!A:A',
+    ]);
+    return {
+      'rates': _ids(ranges['DailyExchangeRates!A:A']),
+      'balances': _ids(ranges['DailyAccountBalances!A:A']),
+      'netWorth': _ids(ranges['DailyNetWorth!A:A']),
+    };
+  }
 
   static Set<String> _ids(List<List<String>>? rows) {
     return {

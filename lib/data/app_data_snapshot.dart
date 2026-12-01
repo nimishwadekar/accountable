@@ -299,6 +299,35 @@ class AppDataSnapshot {
         dailyProcessedThrough: dailyProcessedThrough,
       );
 
+  /// Adopts the final derived-table state from a daily maintenance pass
+  /// without re-reading the spreadsheet. Mirrors
+  /// [withAdditionalTransactions]: the lists replace the fields wholesale.
+  AppDataSnapshot withDailyHistory({
+    List<ExchangeRate>? exchangeRates,
+    List<DailyAccountBalance>? dailyAccountBalances,
+    List<DailyNetWorth>? dailyNetWorth,
+    Map<String, String>? metadata,
+    DateTime? dailyProcessedThrough,
+  }) => AppDataSnapshot(
+    accounts: accounts,
+    categories: categories,
+    currencies: currencies,
+    tags: tags,
+    transactions: transactions,
+    transactionsToMigrate: transactionsToMigrate,
+    exchangeRates: exchangeRates ?? this.exchangeRates,
+    dailyAccountBalances: dailyAccountBalances ?? this.dailyAccountBalances,
+    dailyNetWorth: dailyNetWorth ?? this.dailyNetWorth,
+    dailyManualValuations: dailyManualValuations,
+    displayPreferences: displayPreferences,
+    transactionTemplates: transactionTemplates,
+    incomeAllocations: incomeAllocations,
+    achievements: achievements,
+    achievementStartDate: achievementStartDate,
+    metadata: metadata ?? this.metadata,
+    dailyProcessedThrough: dailyProcessedThrough ?? this.dailyProcessedThrough,
+  );
+
   DisplayPreference? displayPreferenceFor(String entityType, String entityId) =>
       displayPreferencesByKey[_preferenceKey(entityType, entityId)];
 

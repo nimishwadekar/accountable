@@ -59,7 +59,8 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       SharedPreferencesTransactionOutboxStore();
   Future<AppDataSnapshot> Function()? _rebuildDailyTables;
   Future<AppDataSnapshot> Function(DateTime startDate)? _rebuildNetWorth;
-  Future<AppDataSnapshot> Function()? _reconcileDailyTables;
+  Future<AppDataSnapshot> Function({bool forceReload, bool repairHistory})?
+  _reconcileDailyTables;
   Future<void> Function()? _refreshFormSnapshot;
   final TransactionWriteCoordinator _writeCoordinator =
       const TransactionWriteCoordinator();
@@ -470,24 +471,46 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
         api,
         migrationAssistance: widget.config.migrationAssistance,
       );
-      _reconcileDailyTables = () => _writeCoordinator.run(() async {
-        final latestData = await repository.reload();
-        final maintenance = DailyMaintenanceService(
-          client: api,
-          data: latestData,
-        );
-        final bool changed;
-        try {
-          changed = await maintenance.reconcile();
-        } finally {
-          maintenance.close();
-        }
-        final reconciledData = changed ? await repository.reload() : latestData;
-        await _formSnapshotStore.write(
-          FormSnapshot.fromData(reconciledData, dataSource: 'sheets'),
-        );
-        return reconciledData;
-      });
+      // Launch-time daily maintenance. The common path reuses the snapshot
+      // the app already loaded (the outbox flush keeps the cache current when
+      // it uploads anything) and runs the cheap append-only catch-up, so a
+      // steady-state launch costs no extra downloads and no full recompute.
+      // [repairHistory] requests the full reconcile pass, which corrects
+      // existing rows after backdated writes; [forceReload] re-reads the
+      // spreadsheet first for user-initiated refreshes.
+      _reconcileDailyTables = ({forceReload = false, repairHistory = false}) =>
+          _writeCoordinator.run(() async {
+            final baseData = forceReload
+                ? await repository.reload()
+                : await repository.load();
+            final maintenance = DailyMaintenanceService(
+              client: api,
+              data: baseData,
+            );
+            try {
+              final DailyMaintenanceResult result;
+              if (repairHistory) {
+                result = await maintenance.reconcile();
+              } else {
+                result = await maintenance.catchUp(
+                  yesterday: DateTime.now().subtract(const Duration(days: 1)),
+                );
+              }
+              // An append-only pass that could not fully describe the stored
+              // tail falls back to a reload instead of adopting a partial view.
+              final reconciledData = result.changed
+                  ? (result.adoptable
+                        ? await repository.adoptDailyTables(result)
+                        : await repository.reload())
+                  : baseData;
+              await _formSnapshotStore.write(
+                FormSnapshot.fromData(reconciledData, dataSource: 'sheets'),
+              );
+              return reconciledData;
+            } finally {
+              maintenance.close();
+            }
+          });
       _refreshFormSnapshot = () => _writeCoordinator.run(() async {
         final latestData = await repository.reload();
         await _formSnapshotStore.write(
@@ -516,11 +539,11 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
           data: latestData,
         );
         try {
-          await maintenance.rebuild();
+          final result = await maintenance.rebuild();
+          return await repository.adoptDailyTables(result);
         } finally {
           maintenance.close();
         }
-        return repository.reload();
       });
       _rebuildNetWorth = (startDate) => _writeCoordinator.run(() async {
         final latestData = await repository.reload();
@@ -574,7 +597,7 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
     }
   }
 
-  Future<void> _flushPendingTransactions(
+  Future<List<Transaction>> _flushPendingTransactions(
     AppDataRepository repository, {
     bool allowUncertainRetry = false,
   }) => _outboxSynchronizer.flush(
@@ -629,7 +652,7 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
   }) async {
     _historyRepairError = null;
     while (_isCurrentConnection(generation) && !_transactionFormActive) {
-      await _flushPendingTransactions(
+      final flushed = await _flushPendingTransactions(
         repository,
         allowUncertainRetry: allowUncertainRetry,
       );
@@ -641,8 +664,16 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       if (reconcile == null) {
         data = await repository.reload();
       } else {
+        // Outbox uploads are the only source changes this session did not
+        // already see. Anything dated within the processed range needs the
+        // full repair pass; future-dated entries are covered by catch-up.
+        final checkpoint = (await repository.load()).dailyProcessedThrough;
+        final repairHistory = flushed.any(
+          (transaction) =>
+              checkpoint == null || !transaction.date.isAfter(checkpoint),
+        );
         try {
-          data = await reconcile();
+          data = await reconcile(repairHistory: repairHistory);
         } on DailyHistoryRebuildRequiredException catch (error) {
           _historyRepairError = error.toString();
           return false;

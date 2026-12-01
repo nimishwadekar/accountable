@@ -528,29 +528,31 @@ Normal production startup will be:
 3. Validate the returned account against the configured allowed email.
 4. Reject unauthorized accounts before any Sheets request.
 5. Load and validate source and daily tables.
-6. Reconcile daily exchange rates, account balances, and net worth against the loaded source snapshot through yesterday.
-7. Reuse existing rates and fetch only rates needed for missing dates.
-8. If all daily values match, skip derived-table writes; otherwise replace all three derived tables together.
-9. Reload the runtime tables.
-10. Show the main app only after the initial snapshot is consistent.
+6. Run the launch daily-table maintenance against the loaded snapshot through yesterday (see below).
+7. Show the main app only after the initial snapshot is consistent.
 
-Catch-up is idempotent:
+Launch daily-table maintenance is a two-tier pass chosen by the caller:
+
+- **Catch-up (the common path)** appends only the days after the daily-processed-through checkpoint. When the checkpoint is current it reads, writes, and computes nothing beyond the structural baseline check; when a new day is pending it fetches that day's provider rates with one range request, appends the missing change-point rows, advances the checkpoint, and adopts the appended rows into the in-memory snapshot without re-reading the spreadsheet. The structural baseline check (which offers the explicit rebuild dialog) still runs even when the checkpoint is current.
+- **Full reconcile (repair path)** recomputes the entire history and replaces derived rows whose values changed. It runs when a write dated on or before the checkpoint was saved (a backdated write), after transaction migration, and from explicit repair flows. Manual data refreshes download fresh source data first and then run the cheap catch-up pass.
+
+Daily-table maintenance is idempotent:
 
 - Daily row IDs are deterministic.
 - Existing IDs are checked before insertion, not only the latest date.
-- Reconciliation compares calculated values, so direct transaction additions, edits, and deletions are detected.
 - Transaction writes, outbox recovery, and daily-table writes use a same-origin cross-tab lock. Other devices are not coordinated.
-- If reconciliation fails, source transactions remain unchanged and the next startup or refresh retries the derived-data repair.
+- If maintenance fails, source transactions remain unchanged and the next startup or refresh retries the derived-data work.
 - UTC is used for retrieval timestamps; daily dates use the user's local calendar date.
+- Maintenance passes return the final derived-table state so the app adopts the outcome locally instead of re-downloading every table; if a pass cannot fully describe the stored tail (an interrupted earlier append), the app re-reads instead of adopting.
 
 If no transactions remain, reconciliation clears the three derived daily tables while preserving source tables and manual valuations.
 
-After source data loads, startup reconciles expected daily tables against current transactions, accounts, and manual valuations. Existing historical rates are reused and only missing required rates are fetched. If derived values differ, all three daily tables are replaced together. The same reconciliation runs after app transaction writes and explicit data refreshes, detecting direct Sheets additions, edits, and deletions. If no transactions remain, derived tables are cleared while source tables and manual valuations are preserved.
+**Self-healing scope:** the full reconcile pass detects direct transaction additions, edits, and deletions made in Google Sheets. It no longer runs on every launch — launches use catch-up — so a direct Sheets edit to processed history is repaired by saving a backdated write in the app or by choosing Settings → Rebuild daily tables. Structural problems (a missing baseline) still surface automatically at launch. Transaction saves re-read nothing: validation runs against the session snapshot and appended rows merge locally, so a transaction added from another device mid-session is only seen at the next load.
 
 ## Google Sheets writes — partially implemented
 
 - New transactions append one row through the Sheets-backed repository.
-- After appending, the repository reloads the full Transactions table as the initial strategy.
+- After appending, the repository merges the new rows into the cached snapshot locally; saving re-reads nothing.
 - Write validation enforces account lifetime boundaries before any transaction rows are written.
 - Editing and deletion are deferred.
 - Manual full rebuild is available from Settings after explicit confirmation.

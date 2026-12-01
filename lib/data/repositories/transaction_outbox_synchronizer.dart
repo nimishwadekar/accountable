@@ -14,11 +14,15 @@ class TransactionOutboxSynchronizer {
   final TransactionOutboxStore outbox;
   final TransactionWriteCoordinator writeCoordinator;
 
-  Future<void> flush(
+  /// Uploads pending batches, then returns every queued transaction from the
+  /// batches processed this run — whether appended now or verified as already
+  /// present — so the caller can decide whether history repair is needed.
+  Future<List<Transaction>> flush(
     AppDataRepository repository, {
     bool allowUncertainRetry = false,
   }) => writeCoordinator.run(() async {
     final pending = await outbox.read();
+    final flushed = <Transaction>[];
     final batches = <String, List<Transaction>>{};
     final statusByBatch = <String, TransactionOutboxStatus>{};
     for (final item in pending) {
@@ -76,6 +80,7 @@ class TransactionOutboxSynchronizer {
           }
         }
         await outbox.removeBatch(entry.key);
+        flushed.addAll(entry.value);
       } catch (error) {
         await outbox.updateBatch(
           entry.key,
@@ -85,6 +90,7 @@ class TransactionOutboxSynchronizer {
         rethrow;
       }
     }
+    return flushed;
   });
 
   bool _sameTransaction(

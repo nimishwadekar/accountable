@@ -399,7 +399,10 @@ void main() {
       final client = _FakeSheetsClient({});
 
       expect(
-        await DailyMaintenanceService(client: client, data: data).reconcile(),
+        (await DailyMaintenanceService(
+          client: client,
+          data: data,
+        ).reconcile()).changed,
         isFalse,
       );
       expect(client.replacedRanges, isEmpty);
@@ -823,7 +826,7 @@ void main() {
         }),
       ).reconcile(yesterday: DateTime.utc(2026, 10, 12));
 
-      expect(changed, isTrue);
+      expect(changed.changed, isTrue);
       expect(
         httpRequests,
         0,
@@ -900,7 +903,7 @@ void main() {
         data: currentData,
       ).reconcile(yesterday: DateTime.utc(2026, 10, 12));
 
-      expect(changed, isFalse);
+      expect(changed.changed, isFalse);
       expect(reconcileClient.replacedRanges, isEmpty);
     },
   );
@@ -1148,6 +1151,54 @@ void main() {
             contains('DailyNetWorth starts on 2026-10-11'),
           ),
         ),
+      );
+      expect(client.replacedRanges, isEmpty);
+      expect(client.appendedRows, isEmpty);
+    },
+  );
+
+  test(
+    'catch-up still asks for a rebuild when the checkpoint is current',
+    () async {
+      // A steady-state launch must surface structural problems too: the
+      // rebuild check runs before the "checkpoint is current" early return.
+      final source = await AssetAppDataRepository().load();
+      final data = AppDataSnapshot(
+        accounts: source.accounts,
+        categories: source.categories,
+        currencies: source.currencies,
+        tags: source.tags,
+        transactions: source.transactions,
+        exchangeRates: source.exchangeRates
+            .where((rate) => rate.date.isAfter(DateTime.utc(2026, 10, 10)))
+            .toList(),
+        dailyAccountBalances: source.dailyAccountBalances
+            .where(
+              (balance) => balance.date.isAfter(DateTime.utc(2026, 10, 10)),
+            )
+            .toList(),
+        dailyNetWorth: source.dailyNetWorth
+            .where((value) => value.date.isAfter(DateTime.utc(2026, 10, 10)))
+            .toList(),
+        dailyManualValuations: source.dailyManualValuations,
+        metadata: source.metadata,
+        dailyProcessedThrough: source.dailyProcessedThrough,
+      );
+      final client = _FakeSheetsClient({});
+      await expectLater(
+        DailyMaintenanceService(
+          client: client,
+          data: data,
+          httpClient: MockClient(
+            (_) async => http.Response(
+              jsonEncode({
+                'rates': {'INR': 96.4},
+              }),
+              200,
+            ),
+          ),
+        ).catchUp(yesterday: DateTime.utc(2026, 10, 12)),
+        throwsA(isA<DailyHistoryRebuildRequiredException>()),
       );
       expect(client.replacedRanges, isEmpty);
       expect(client.appendedRows, isEmpty);
