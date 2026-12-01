@@ -15,14 +15,13 @@ class GoogleAuthService {
   GoogleAuthService({required this.config});
 
   final AccountableConfig config;
-  static Future<void>? _initialization;
+  Future<void>? _initialization;
   static Future<void>? _webSdkInitialization;
   final StreamController<AccountableGoogleAccount> _events =
       StreamController.broadcast();
   oauth2.TokenClient? _tokenClient;
   AccountableGoogleAccount? _sheetsAccount;
   String? _sheetsAccessToken;
-  Completer<AccountableGoogleAccount?>? _pendingAuthentication;
   Completer<String>? _pendingToken;
 
   Stream<AccountableGoogleAccount> get authenticationEvents => _events.stream;
@@ -71,6 +70,7 @@ class GoogleAuthService {
         client_id: config.googleClientId,
         auto_select: true,
         use_fedcm_for_prompt: true,
+        ux_mode: gis.UxMode.popup,
         callback: _handleCredential,
       ),
     );
@@ -80,37 +80,21 @@ class GoogleAuthService {
   Future<Future<AccountableGoogleAccount?>?>
   attemptSilentAuthentication() async {
     await initialize();
-    final pending = Completer<AccountableGoogleAccount?>();
-    _pendingAuthentication = pending;
     gis.id.prompt();
-    return Future.value(pending.future);
+    // One Tap delivers credentials through the event stream, if it runs.
+    return null;
   }
 
-  Future<AccountableGoogleAccount> authenticate() async {
-    await initialize();
-    final pending = Completer<AccountableGoogleAccount?>();
-    _pendingAuthentication = pending;
-    gis.id.prompt();
-    final account = await pending.future;
-    if (account == null) {
-      throw const GoogleAuthException('Google sign-in was canceled.');
-    }
-    return account;
-  }
+  Future<AccountableGoogleAccount> authenticate() async =>
+      throw UnsupportedError('Use the Google-rendered sign-in button on web.');
 
   void _handleCredential(gis.CredentialResponse response) {
     final credential = response.credential;
     if (credential == null || credential.isEmpty) return;
     try {
-      final account = _accountFromIdToken(credential);
-      final pending = _pendingAuthentication;
-      if (pending != null && !pending.isCompleted) {
-        pending.complete(account);
-      }
-      _events.add(account);
-    } catch (error) {
-      final pending = _pendingAuthentication;
-      if (pending != null && !pending.isCompleted) pending.completeError(error);
+      _events.add(_accountFromIdToken(credential));
+    } catch (error, stackTrace) {
+      _events.addError(error, stackTrace);
     }
   }
 
@@ -207,7 +191,6 @@ class GoogleAuthService {
   Future<void> signOut() async {
     _sheetsAccessToken = null;
     _sheetsAccount = null;
-    _pendingAuthentication = null;
     try {
       gis.id.disableAutoSelect();
     } catch (_) {

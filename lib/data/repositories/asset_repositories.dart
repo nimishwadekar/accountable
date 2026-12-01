@@ -7,6 +7,7 @@ import '../sources/asset_reader.dart';
 import '../sources/local_dataset_store.dart';
 import '../net_worth_achievement_calculator.dart';
 import '../table_schema.dart';
+import 'account_closure_validator.dart';
 import 'data_load_exception.dart';
 import 'display_preference_manager.dart';
 import 'data_validation_failure.dart';
@@ -563,6 +564,9 @@ class AssetAppDataRepository implements AppDataRepository {
         metadata: metadata,
         dailyProcessedThrough: dailyProcessedThrough,
       );
+      final closureIssues = validateAccountClosures(snapshot);
+      if (closureIssues.isNotEmpty) throw DataValidationFailure(closureIssues);
+
       final achievementEvaluation = NetWorthAchievementCalculator.evaluate(
         dailyNetWorth: dailyNetWorthList,
         trackingStartDate: achievementStartDate,

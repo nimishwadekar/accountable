@@ -49,8 +49,9 @@ abstract final class RuntimeTableSchemas {
       'opening_date',
       'closing_date',
       'uses_manual_valuations',
+      'parent_account_id',
     ],
-    range: 'Accounts!A:H',
+    range: 'Accounts!A:I',
     numericColumns: {4},
   );
   static const categories = RuntimeTableSchema(

@@ -271,12 +271,12 @@ class TransactionListRow extends StatelessWidget {
       ),
       if (sourceBalance != null)
         (
-          'Balance: ${formatMoney(sourceBalance, data.currenciesById)}',
+          _balanceLabel(transaction.sourceAccountId, sourceBalance),
           balanceStyle,
         ),
       if (destinationBalance != null)
         (
-          'Balance: ${formatMoney(destinationBalance, data.currenciesById)}',
+          _balanceLabel(transaction.destinationAccountId, destinationBalance),
           balanceStyle,
         ),
     ];
@@ -575,7 +575,7 @@ class TransactionListRow extends StatelessWidget {
         if (showAccountBalances && balance != null)
           _completeValueText(
             context,
-            'Balance: ${formatMoney(balance, data.currenciesById)}',
+            _balanceLabel(accountId, balance),
             style: Theme.of(context).textTheme.labelSmall
                 ?.copyWith(color: AppColors.mutedText),
           ),
@@ -619,6 +619,13 @@ class TransactionListRow extends StatelessWidget {
       return null;
     }
     return data.balanceAfterTransaction(accountId, transaction.id);
+  }
+
+  String _balanceLabel(String? accountId, Money amount) {
+    final label = accountId != null && data.vaultsFor(accountId).isNotEmpty
+        ? 'Unallocated'
+        : 'Balance';
+    return '$label: ${formatMoney(amount, data.currenciesById)}';
   }
 
   Color _backgroundColor(BuildContext context) {

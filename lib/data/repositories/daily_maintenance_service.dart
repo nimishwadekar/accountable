@@ -727,12 +727,32 @@ class DailyMaintenanceService {
     required DateTime endDate,
   }) {
     final byDate = <DateTime, int>{};
-    for (final balance in balances) {
+    final familyBalances = <(DateTime, String), Money>{};
+    void addToNetWorth(DateTime date, Money balance) {
       final amount = _toUsd(
-        balance.balance,
-        rates.rateFor(balance.balance.currencyId, balance.date),
+        balance,
+        rates.rateFor(balance.currencyId, date),
       ).minorUnits;
-      byDate[balance.date] = (byDate[balance.date] ?? 0) + amount;
+      byDate[date] = (byDate[date] ?? 0) + amount;
+    }
+
+    for (final balance in balances) {
+      final account = data.accountsById[balance.accountId]!;
+      final physicalId = account.physicalAccountId;
+      if (account.parentAccountId == null &&
+          data.vaultsFor(physicalId).isEmpty) {
+        addToNetWorth(balance.date, balance.balance);
+      } else {
+        final key = (balance.date, physicalId);
+        familyBalances.update(
+          key,
+          (total) => total + balance.balance,
+          ifAbsent: () => balance.balance,
+        );
+      }
+    }
+    for (final entry in familyBalances.entries) {
+      addToNetWorth(entry.key.$1, entry.value);
     }
     for (
       var date = _dateOnly(startDate);

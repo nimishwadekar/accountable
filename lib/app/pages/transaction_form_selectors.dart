@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/data.dart';
 import '../theme/design_tokens.dart';
+import 'account_tree_guide.dart';
 import 'account_visuals.dart';
 import 'category_visuals.dart';
 
@@ -20,6 +21,7 @@ class TransactionAccountSelector extends StatelessWidget {
     required this.data,
     required this.onChanged,
     this.requiredSelection = true,
+    this.forEntry = true,
   });
 
   final String label;
@@ -28,6 +30,7 @@ class TransactionAccountSelector extends StatelessWidget {
   final AppDataSnapshot data;
   final ValueChanged<String?> onChanged;
   final bool requiredSelection;
+  final bool forEntry;
 
   @override
   Widget build(BuildContext context) {
@@ -51,7 +54,11 @@ class TransactionAccountSelector extends StatelessWidget {
                     horizontal: AppSpacing.sm,
                     vertical: AppSpacing.xs,
                   ),
-                  child: _AccountSummary(account: selected, data: data),
+                  child: _AccountSummary(
+                    account: selected,
+                    data: data,
+                    forEntry: forEntry,
+                  ),
                 ),
               ),
         onTap: () async {
@@ -63,6 +70,7 @@ class TransactionAccountSelector extends StatelessWidget {
               accounts: accounts,
               data: data,
               selectedId: value,
+              forEntry: forEntry,
             ),
           );
           if (selectedId == null) return;
@@ -156,10 +164,15 @@ class _SelectorField extends StatelessWidget {
 }
 
 class _AccountSummary extends StatelessWidget {
-  const _AccountSummary({required this.account, required this.data});
+  const _AccountSummary({
+    required this.account,
+    required this.data,
+    required this.forEntry,
+  });
 
   final Account account;
   final AppDataSnapshot data;
+  final bool forEntry;
 
   @override
   Widget build(BuildContext context) {
@@ -168,7 +181,9 @@ class _AccountSummary extends StatelessWidget {
       children: [
         AccountVisualIcon(account: account, currencies: data.currenciesById),
         const SizedBox(width: AppSpacing.sm),
-        Expanded(child: Text(account.name)),
+        Expanded(
+          child: Text(accountSelectionLabel(account, data, forEntry: forEntry)),
+        ),
         Text(
           currency?.id ?? account.currencyId,
           style: Theme.of(context).textTheme.bodySmall,
@@ -205,14 +220,68 @@ class _AccountPicker extends StatelessWidget {
     required this.accounts,
     required this.data,
     required this.selectedId,
+    required this.forEntry,
   });
 
   final List<Account> accounts;
   final AppDataSnapshot data;
   final String? selectedId;
+  final bool forEntry;
 
   @override
   Widget build(BuildContext context) {
+    final ids = accounts.map((account) => account.id).toSet();
+    final childrenByParent = <String, List<Account>>{};
+    for (final account in accounts) {
+      final parentId = account.parentAccountId;
+      if (parentId != null && ids.contains(parentId)) {
+        (childrenByParent[parentId] ??= []).add(account);
+      }
+    }
+    final groups = [
+      for (final root in accounts.where(
+        (account) => !ids.contains(account.parentAccountId),
+      ))
+        (root: root, children: childrenByParent[root.id] ?? const <Account>[]),
+    ];
+    final colorScheme = Theme.of(context).colorScheme;
+
+    Widget tile(Account account, {required bool isChild}) => ListTile(
+      visualDensity: isChild ? VisualDensity.compact : null,
+      contentPadding: EdgeInsetsDirectional.only(
+        start: isChild ? AppSpacing.sm : AppSpacing.md,
+        end: AppSpacing.md,
+      ),
+      leading: AccountVisualIcon(
+        account: account,
+        currencies: data.currenciesById,
+        size: isChild ? 20 : null,
+      ),
+      title: Text(
+        accountSelectionLabel(
+          account,
+          data,
+          forEntry: forEntry,
+          includeParent: !ids.contains(account.parentAccountId),
+        ),
+        style: isChild ? Theme.of(context).textTheme.bodyMedium : null,
+      ),
+      subtitle: isChild
+          ? null
+          : Text(
+              [
+                account.currencyId,
+                if (_accountTypeLabel(account).isNotEmpty)
+                  _accountTypeLabel(account),
+              ].join(' · '),
+            ),
+      trailing: account.id == selectedId ? const Icon(Icons.check) : null,
+      tileColor: account.id == selectedId
+          ? colorScheme.secondaryContainer
+          : null,
+      onTap: () => Navigator.of(context).pop(account.id),
+    );
+
     return SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -228,7 +297,7 @@ class _AccountPicker extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: AppSpacing.sm),
-              for (final account in accounts)
+              for (final group in groups)
                 Card(
                   margin: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
                   clipBehavior: Clip.hardEdge,
@@ -236,26 +305,33 @@ class _AccountPicker extends StatelessWidget {
                     borderRadius: BorderRadius.circular(AppRadii.control),
                     side: const BorderSide(color: AppColors.border),
                   ),
-                  color: account.id == selectedId
-                      ? Theme.of(context).colorScheme.secondaryContainer
-                      : accountTypeColor(account).withValues(alpha: 0.06),
-                  child: ListTile(
-                    leading: AccountVisualIcon(
-                      account: account,
-                      currencies: data.currenciesById,
-                    ),
-                    title: Text(account.name),
-                    subtitle: Text(
-                      [
-                        account.currencyId,
-                        if (_accountTypeLabel(account).isNotEmpty)
-                          _accountTypeLabel(account),
-                      ].join(' · '),
-                    ),
-                    trailing: account.id == selectedId
-                        ? const Icon(Icons.check)
-                        : null,
-                    onTap: () => Navigator.of(context).pop(account.id),
+                  color: accountTypeColor(group.root).withValues(alpha: 0.06),
+                  child: Column(
+                    children: [
+                      tile(group.root, isChild: false),
+                      for (final (index, child) in group.children.indexed)
+                        Stack(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsetsDirectional.only(
+                                start: AccountTreeGuide.guideWidth,
+                              ),
+                              child: tile(child, isChild: true),
+                            ),
+                            PositionedDirectional(
+                              start: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: AccountTreeGuide.guideWidth,
+                              child: IgnorePointer(
+                                child: AccountTreeGuide(
+                                  isLast: index == group.children.length - 1,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
                   ),
                 ),
             ],

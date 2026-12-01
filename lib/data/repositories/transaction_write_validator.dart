@@ -1,11 +1,18 @@
+import '../account_relationships.dart';
 import '../app_data_snapshot.dart';
 import '../models/models.dart';
+import 'account_closure_validator.dart';
 
 List<String> validateTransactionForWrite(
   Transaction transaction,
   AppDataSnapshot data,
 ) {
   final errors = [...transaction.validateForEntry()];
+  final transferError = validateInternalTransfer(
+    transaction,
+    data.accountsById,
+  );
+  if (transferError != null) errors.add(transferError);
 
   void validateSide({
     required String side,
@@ -77,15 +84,32 @@ DateTime _dateOnly(DateTime value) =>
 
 List<String> validateTransactionsForWrite(
   Iterable<Transaction> transactions,
-  AppDataSnapshot data,
-) {
+  AppDataSnapshot data, {
+  bool hasFullLedger = true,
+}) {
   final errors = <String>[];
   final knownIds = data.transactionsById.keys.toSet();
+  final touchedAccountIds = <String>{};
   for (final transaction in transactions) {
     if (!knownIds.add(transaction.id)) {
       errors.add('Duplicate transaction ID: ${transaction.id}.');
     }
     errors.addAll(validateTransactionForWrite(transaction, data));
+    if (transaction.sourceAccountId case final String id) {
+      touchedAccountIds.add(id);
+    }
+    if (transaction.destinationAccountId case final String id) {
+      touchedAccountIds.add(id);
+    }
+  }
+  if (errors.isEmpty && hasFullLedger) {
+    errors.addAll(
+      validateAccountClosures(
+        data,
+        additionalTransactions: transactions,
+        accountIds: touchedAccountIds,
+      ).map((issue) => issue.message),
+    );
   }
   return errors;
 }

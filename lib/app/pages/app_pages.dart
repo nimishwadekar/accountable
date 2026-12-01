@@ -12,7 +12,7 @@ class OverviewPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final balances = data.ledgerBalances;
+    final cashAccounts = _balanceGroupRoots(data, cash: true);
 
     return AppPageFrame(
       title: 'Overview',
@@ -42,19 +42,9 @@ class OverviewPage extends StatelessWidget {
             clipBehavior: Clip.hardEdge,
             child: Column(
               children: [
-                for (final account in data.visibleAccounts.where(
-                  (account) => account.accountTypeKind == AccountType.cash,
-                )) ...[
-                  if (account !=
-                      data.visibleAccounts.firstWhere(
-                        (item) => item.accountTypeKind == AccountType.cash,
-                      ))
-                    const Divider(height: 1),
-                  AccountBalanceRow(
-                    account: account,
-                    amount: balances[account.id]!,
-                    currencies: data.currenciesById,
-                  ),
+                for (final (index, account) in cashAccounts.indexed) ...[
+                  if (index > 0) const Divider(height: 1),
+                  AccountGroupBalanceRow(account: account, data: data),
                 ],
               ],
             ),
@@ -66,11 +56,10 @@ class OverviewPage extends StatelessWidget {
           ),
           Builder(
             builder: (context) {
-              final assetLiabilityAccounts = data.visibleAccounts
-                  .where(
-                    (account) => account.accountTypeKind != AccountType.cash,
-                  )
-                  .toList();
+              final assetLiabilityAccounts = _balanceGroupRoots(
+                data,
+                cash: false,
+              );
               DateTime? latestDate;
               for (final valuation in data.dailyManualValuations) {
                 if (latestDate == null || valuation.date.isAfter(latestDate)) {
@@ -107,10 +96,9 @@ class OverviewPage extends StatelessWidget {
                                 index++
                               ) ...[
                                 if (index > 0) const Divider(height: 1),
-                                _ManualValuationRow(
+                                AccountGroupBalanceRow(
                                   account: assetLiabilityAccounts[index],
                                   data: data,
-                                  balances: balances,
                                 ),
                               ],
                             ],
@@ -437,10 +425,7 @@ class CashAccountsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final balances = data.ledgerBalances;
-    final cashAccounts = data.visibleAccounts
-        .where((account) => account.accountTypeKind == AccountType.cash)
-        .toList();
+    final cashAccounts = _balanceGroupRoots(data, cash: true);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -465,10 +450,9 @@ class CashAccountsSection extends StatelessWidget {
               children: [
                 for (var index = 0; index < cashAccounts.length; index++) ...[
                   if (index > 0) const Divider(height: 1),
-                  AccountBalanceRow(
+                  AccountGroupBalanceRow(
                     account: cashAccounts[index],
-                    amount: balances[cashAccounts[index].id]!,
-                    currencies: data.currenciesById,
+                    data: data,
                   ),
                 ],
               ],
@@ -839,34 +823,12 @@ class EmptyState extends StatelessWidget {
   }
 }
 
-class _ManualValuationRow extends StatelessWidget {
-  const _ManualValuationRow({
-    required this.account,
-    required this.data,
-    required this.balances,
-  });
-
-  final Account account;
-  final AppDataSnapshot data;
-  final Map<String, Money> balances;
-
-  @override
-  Widget build(BuildContext context) {
-    final accountValuations = data.manualValuationsByAccountId[account.id];
-    final latest = accountValuations == null || accountValuations.isEmpty
-        ? null
-        : accountValuations.last;
-    final currency = data.currenciesById[account.currencyId];
-    final value = account.isValuationAccount
-        ? latest?.value
-        : balances[account.id];
-    return AccountBalanceRow(
-      account: account,
-      amount: currency == null ? null : value,
-      currencies: data.currenciesById,
-    );
-  }
-}
+List<Account> _balanceGroupRoots(AppDataSnapshot data, {required bool cash}) =>
+    visibleAccountBalanceRoots(data)
+        .where(
+          (account) => (account.accountTypeKind == AccountType.cash) == cash,
+        )
+        .toList();
 
 class TransactionSummaryRow extends StatelessWidget {
   const TransactionSummaryRow({

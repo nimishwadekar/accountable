@@ -1,6 +1,7 @@
 import 'package:decimal/decimal.dart';
 
 import '../models/models.dart';
+import '../account_relationships.dart';
 import '../repositories/data_validation_failure.dart';
 import 'csv_table.dart';
 import 'model_parse_result.dart';
@@ -15,8 +16,14 @@ class ModelParsers {
     required T Function(Map<String, String> row) parseRow,
     T Function(Map<String, String> row, int rowNumber)? parseRowWithRowNumber,
     required Iterable<String> Function(T value) keysOf,
+    String? requiredHeader,
   }) {
     final table = CsvTable.parse(source, tableName: tableName);
+    if (requiredHeader != null && !table.headers.contains(requiredHeader)) {
+      throw FormatException(
+        '$tableName is missing the $requiredHeader column.',
+      );
+    }
     final values = <T>[];
     final issues = <DataValidationIssue>[];
     final firstRowByKey = <String, int>{};
@@ -75,12 +82,27 @@ class ModelParsers {
   static ModelParseResult<Account> parseAccountsWithIssues(
     String source,
     Map<String, CurrencyDefinition> currencies,
-  ) => _parseRows(
-    source,
-    tableName: 'Accounts',
-    parseRow: (row) => _parseAccountRow(row, currencies),
-    keysOf: (value) => ['id:${value.id}'],
-  );
+  ) {
+    final result = _parseRows(
+      source,
+      tableName: 'Accounts',
+      parseRow: (row) => _parseAccountRow(row, currencies),
+      keysOf: (value) => ['id:${value.id}'],
+      requiredHeader: 'parent_account_id',
+    );
+    if (result.issues.isNotEmpty) return result;
+    return ModelParseResult(
+      values: result.values,
+      issues: [
+        for (final message in _accountRelationshipErrors(result.values))
+          DataValidationIssue(
+            table: 'Accounts',
+            field: 'parent_account_id',
+            message: message,
+          ),
+      ],
+    );
+  }
 
   static ModelParseResult<Category> parseCategoriesWithIssues(String source) =>
       _parseRows(
@@ -245,11 +267,48 @@ class ModelParsers {
     Map<String, CurrencyDefinition> currencies,
   ) {
     final table = CsvTable.parse(source, tableName: 'Accounts');
-    return _uniqueById(
+    if (!table.headers.contains('parent_account_id')) {
+      throw const FormatException(
+        'Accounts is missing the parent_account_id column.',
+      );
+    }
+    final accounts = _uniqueById(
       table.rows.map((row) => _parseAccountRow(row, currencies)),
       (account) => account.id,
       table.tableName,
     );
+    final errors = _accountRelationshipErrors(accounts).toList();
+    if (errors.isNotEmpty) throw FormatException(errors.join(' '));
+    return accounts;
+  }
+
+  static Iterable<String> _accountRelationshipErrors(
+    List<Account> accounts,
+  ) sync* {
+    final byId = {for (final account in accounts) account.id: account};
+    for (final vault in accounts) {
+      final parentId = vault.parentAccountId;
+      if (parentId == null) continue;
+      final parent = byId[parentId];
+      final label = 'Vault ${vault.id}';
+      if (parent == null) {
+        yield '$label references unknown parent account $parentId.';
+      } else if (parent.parentAccountId != null) {
+        yield '$label must have a physical parent account (no nesting or self-parenting).';
+      } else if (!vault.isLedgerAccount || !parent.isLedgerAccount) {
+        yield '$label and its parent must both be ledger accounts.';
+      } else if (vault.currencyId != parent.currencyId ||
+          vault.accountTypeKind != parent.accountTypeKind) {
+        yield '$label must match its parent’s currency and account type.';
+      } else if (vault.openingDate.isBefore(parent.openingDate) ||
+          (parent.closingDate != null &&
+              (vault.closingDate == null ||
+                  vault.closingDate!.isAfter(parent.closingDate!)))) {
+        yield '$label must open and close within its parent’s lifetime.';
+      } else if (vault.openingBalance.minorUnits != 0) {
+        yield '$label must have opening_balance 0; fund it with a transfer.';
+      }
+    }
   }
 
   static List<Category> parseCategories(String source) {
@@ -793,6 +852,7 @@ class ModelParsers {
       openingDate: openingDate,
       closingDate: closingDate,
       usesManualValuations: usesManualValuations,
+      parentAccountId: optionalValue(row, 'parent_account_id'),
     );
   }
 
@@ -898,6 +958,13 @@ class ModelParsers {
       description: optionalValue(row, 'description') ?? '',
     );
     final validationErrors = transaction.validate();
+    final internalTransferError = validateInternalTransfer(
+      transaction,
+      accounts,
+    );
+    if (internalTransferError != null) {
+      validationErrors.add(internalTransferError);
+    }
     if (categories != null && transaction.categoryId != null) {
       final category = categories[transaction.categoryId];
       if (category == null) {

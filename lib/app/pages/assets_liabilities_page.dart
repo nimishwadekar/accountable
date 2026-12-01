@@ -130,9 +130,10 @@ class AssetsLiabilitiesSection extends StatefulWidget {
 class _AssetsLiabilitiesSectionState extends State<AssetsLiabilitiesSection> {
   bool _submitting = false;
 
-  List<Account> get _assetLiabilityAccounts => widget.data.visibleAccounts
-      .where((account) => account.accountTypeKind != AccountType.cash)
-      .toList();
+  List<Account> get _assetLiabilityAccounts =>
+      visibleAccountBalanceRoots(widget.data)
+          .where((account) => account.accountTypeKind != AccountType.cash)
+          .toList();
 
   @override
   Widget build(BuildContext context) {
@@ -183,7 +184,7 @@ class _AssetsLiabilitiesSectionState extends State<AssetsLiabilitiesSection> {
                   index++
                 ) ...[
                   if (index > 0) const Divider(height: 1),
-                  _AssetLiabilityRow(
+                  AccountGroupBalanceRow(
                     account: assetLiabilityAccounts[index],
                     data: widget.data,
                   ),
@@ -378,30 +379,6 @@ class _DailyValuationsFormState extends State<_DailyValuationsForm> {
       );
     }
     Navigator.of(context).pop(valuations);
-  }
-}
-
-class _AssetLiabilityRow extends StatelessWidget {
-  const _AssetLiabilityRow({required this.account, required this.data});
-
-  final Account account;
-  final AppDataSnapshot data;
-
-  @override
-  Widget build(BuildContext context) {
-    final balances = data.ledgerBalances;
-    final accountValuations = data.manualValuationsByAccountId[account.id];
-    final latest = accountValuations == null || accountValuations.isEmpty
-        ? null
-        : accountValuations.last;
-    final value = account.isValuationAccount
-        ? latest?.value
-        : balances[account.id];
-    return AccountBalanceRow(
-      account: account,
-      amount: value,
-      currencies: data.currenciesById,
-    );
   }
 }
 

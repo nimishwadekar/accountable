@@ -404,11 +404,12 @@ void main() {
     DailyManualValuation valuation({
       required String id,
       required DateTime date,
+      int minorUnits = 12000,
     }) => DailyManualValuation(
       id: id,
       date: date,
       accountId: account.id,
-      value: Money(minorUnits: 12000, currencyId: 'USD'),
+      value: Money(minorUnits: minorUnits, currencyId: 'USD'),
     );
 
     expect(
@@ -425,7 +426,11 @@ void main() {
     );
     expect(
       validateManualValuationsForWrite([
-        valuation(id: 'on-closing-day', date: DateTime.utc(2026, 1, 10)),
+        valuation(
+          id: 'on-closing-day',
+          date: DateTime.utc(2026, 1, 10),
+          minorUnits: 0,
+        ),
       ], data),
       isEmpty,
     );

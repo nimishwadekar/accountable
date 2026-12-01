@@ -11,6 +11,7 @@ import '../theme/design_tokens.dart';
 import 'transaction_form.dart';
 import '../session_ui_preferences.dart';
 import 'transaction_list_widgets.dart';
+import 'account_visuals.dart';
 
 bool isTransactionDateInRange(DateTime transactionDate, DateTimeRange range) {
   final date = _dateOnlyUtc(transactionDate);
@@ -33,7 +34,7 @@ class TransactionsPage extends StatefulWidget {
     required this.onTemplateUpdated,
     this.allowTemplateManagement = true,
     this.restrictedStartup = false,
-    this.onStartupSignIn,
+    this.startupConnectionAction,
     this.startupError,
     this.onRetryOutbox,
     this.onTransactionFormActiveChanged,
@@ -47,7 +48,7 @@ class TransactionsPage extends StatefulWidget {
   final Future<void> Function(TransactionTemplate template) onTemplateUpdated;
   final bool allowTemplateManagement;
   final bool restrictedStartup;
-  final Future<void> Function()? onStartupSignIn;
+  final Widget? startupConnectionAction;
   final String? startupError;
   final Future<void> Function()? onRetryOutbox;
   final ValueChanged<bool>? onTransactionFormActiveChanged;
@@ -205,7 +206,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                         ],
                         if (widget.restrictedStartup &&
                             (widget.startupError != null ||
-                                widget.onStartupSignIn != null ||
+                                widget.startupConnectionAction != null ||
                                 widget.onRetryOutbox != null)) ...[
                           const SizedBox(height: AppSpacing.sm),
                           if (shortViewport)
@@ -406,6 +407,9 @@ class _TransactionsPageState extends State<TransactionsPage> {
         _categoryId != null ||
         _tagId != null ||
         _dateRange != null;
+    final accountIds = _accountId == null
+        ? null
+        : widget.data.accountFilterIds(_accountId!);
     final filtered = hasFilters
         ? widget.data.transactionsByDisplayOrder
               .where((transaction) {
@@ -413,9 +417,9 @@ class _TransactionsPageState extends State<TransactionsPage> {
                     transaction.type != _transactionType) {
                   return false;
                 }
-                if (_accountId != null &&
-                    transaction.sourceAccountId != _accountId &&
-                    transaction.destinationAccountId != _accountId) {
+                if (accountIds != null &&
+                    !accountIds.contains(transaction.sourceAccountId) &&
+                    !accountIds.contains(transaction.destinationAccountId)) {
                   return false;
                 }
                 if (_categoryId != null &&
@@ -471,12 +475,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
     spacing: AppSpacing.sm,
     runSpacing: AppSpacing.xs,
     children: [
-      if (widget.onStartupSignIn != null)
-        TextButton.icon(
-          onPressed: widget.onStartupSignIn,
-          icon: const Icon(Icons.login),
-          label: const Text('Sign in to sync'),
-        ),
+      ?widget.startupConnectionAction,
       if (widget.onRetryOutbox != null)
         TextButton.icon(
           onPressed: widget.onRetryOutbox,
@@ -616,10 +615,12 @@ class _TransactionsPageState extends State<TransactionsPage> {
           value: null,
           child: Text('All Accounts'),
         ),
-        for (final account in widget.data.visibleAccounts)
+        for (final account in widget.data.groupedAccounts(
+          widget.data.visibleAccounts,
+        ))
           DropdownMenuItem<String?>(
             value: account.id,
-            child: Text(account.name),
+            child: accountDropdownLabel(account, widget.data),
           ),
       ],
       onChanged: (value) {
@@ -912,10 +913,12 @@ class _TransactionFilterSheetState extends State<_TransactionFilterSheet> {
           value: null,
           child: Text('All Accounts'),
         ),
-        for (final account in widget.data.visibleAccounts)
+        for (final account in widget.data.groupedAccounts(
+          widget.data.visibleAccounts,
+        ))
           DropdownMenuItem<String?>(
             value: account.id,
-            child: Text(account.name),
+            child: accountDropdownLabel(account, widget.data),
           ),
       ],
       onChanged: (value) => setState(() => _accountId = value),

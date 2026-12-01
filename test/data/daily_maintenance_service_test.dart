@@ -18,6 +18,92 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'vault reallocations leave USD net worth unchanged after rounding',
+    () async {
+      const inr = CurrencyDefinition(id: 'INR', symbol: '₹', decimalPlaces: 2);
+      const usd = CurrencyDefinition(id: 'USD', symbol: r'$', decimalPlaces: 2);
+      final day1 = DateTime.utc(2026, 1, 5);
+      final day2 = DateTime.utc(2026, 1, 6);
+      Account account(String id, {String? parentId}) => Account(
+        id: id,
+        name: id,
+        accountType: 'cash',
+        currencyId: 'INR',
+        openingBalance: Money.zero(inr),
+        openingDate: day1,
+        closingDate: null,
+        usesManualValuations: false,
+        parentAccountId: parentId,
+      );
+      const half = Money(minorUnits: 1, currencyId: 'INR');
+      final data = AppDataSnapshot(
+        accounts: [
+          account('savings'),
+          account('travel', parentId: 'savings'),
+        ],
+        categories: const [],
+        currencies: const [inr, usd],
+        tags: const [],
+        exchangeRates: const [],
+        dailyAccountBalances: const [],
+        dailyNetWorth: const [],
+        dailyManualValuations: const [],
+        dailyProcessedThrough: day1,
+        transactions: [
+          Transaction(
+            id: 'deposit',
+            createdAt: day1,
+            date: day1,
+            type: TransactionType.income,
+            sourceAmount: null,
+            sourceAccountId: null,
+            destinationAmount: half + half,
+            destinationAccountId: 'savings',
+            categoryId: null,
+            tagId: null,
+            description: '',
+          ),
+          Transaction(
+            id: 'move',
+            createdAt: day2,
+            date: day2,
+            type: TransactionType.transfer,
+            sourceAmount: half,
+            sourceAccountId: 'savings',
+            destinationAmount: half,
+            destinationAccountId: 'travel',
+            categoryId: null,
+            tagId: null,
+            description: '',
+          ),
+        ],
+      );
+      final client = _FakeSheetsClient({});
+      await DailyMaintenanceService(
+        client: client,
+        data: data,
+        httpClient: MockClient(
+          (_) async => http.Response(
+            '{"rates":{"2026-01-05":{"INR":2},"2026-01-06":{"INR":2}}}',
+            200,
+          ),
+        ),
+      ).rebuild(yesterday: day2);
+      final worth = client.replacedRanges[GoogleSheetsRanges.dailyNetWorth]!
+          .skip(1)
+          .single;
+      expect(worth[1], '2026-01-05');
+      expect(worth[2], '0.01');
+      final balances =
+          client.replacedRanges[GoogleSheetsRanges.dailyAccountBalances]!;
+      expect(
+        balances.where((row) => row[1] == '2026-01-06').map((row) => row[3]),
+        ['0.01', '0.01'],
+      );
+    },
+  );
+
+  test(
     'daily change rows preserve native account currency precision',
     () async {
       final data = await AssetAppDataRepository().load();

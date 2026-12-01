@@ -152,9 +152,14 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       return AppShell(
         dataRepository: _startupRepository!,
         restrictedStartup: true,
-        onStartupSignIn: _transactionFormActive || backgroundSignIn
+        startupConnectionAction: _transactionFormActive || backgroundSignIn
             ? null
-            : _signIn,
+            : _state == _GateState.awaitingSheetsConsent
+            ? _buildGrantSheetsButton()
+            : _pendingOnlineRepository == null &&
+                  widget.config.hasConfiguredGoogleSheets
+            ? _buildSignInButton(label: 'Sign in to sync')
+            : null,
         startupError: backgroundSignIn ? null : _outboxError,
         onRetryOutbox: !backgroundSignIn && _pendingOnlineRepository != null
             ? _retryOutbox
@@ -253,17 +258,26 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
           Text(_message, textAlign: TextAlign.center),
         ],
       ),
-      _GateState.awaitingSheetsConsent => FilledButton.icon(
-        onPressed: _grantSheetsAccess,
-        icon: const Icon(Icons.lock_open_outlined),
-        label: const Text('Grant Sheets access'),
-      ),
+      _GateState.awaitingSheetsConsent => _buildGrantSheetsButton(),
       _GateState.configurationRequired ||
       _GateState.signedOut ||
       _GateState.error ||
-      _GateState.ready => buildGoogleSignInButton(onPressed: _signIn),
+      _GateState.ready => _buildSignInButton(),
     };
   }
+
+  Widget _buildSignInButton({String label = 'Sign in with Google'}) =>
+      buildGoogleSignInButton(
+        onPressed: _signIn,
+        initialize: _authService.initialize,
+        label: label,
+      );
+
+  Widget _buildGrantSheetsButton() => FilledButton.icon(
+    onPressed: _grantSheetsAccess,
+    icon: const Icon(Icons.lock_open_outlined),
+    label: const Text('Grant Sheets access'),
+  );
 
   void _logTiming(String message) {
     if (!kDebugMode) return;
@@ -297,8 +311,8 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
     try {
       final cached = await _formSnapshotStore.read();
       if (cached == null || !mounted) return;
-      final pending = await _outboxStore.read();
       final cachedData = cached.toDataSnapshot();
+      final pending = await _outboxStore.read();
       final pendingTransactions = [
         for (final item in pending) item.transaction,
       ];

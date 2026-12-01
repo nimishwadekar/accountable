@@ -29,6 +29,7 @@ if [[ "${REPORT_ONLY:-0}" != "1" ]]; then
     test/data/model_parsers_test.dart
     test/data/account_model_test.dart
     test/data/net_worth_achievement_test.dart
+    test/data/vaults_test.dart
   )
   run_coverage full-suite test
 

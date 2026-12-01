@@ -561,6 +561,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
                 label: 'Account',
                 value: _selectedAccountId,
                 accounts: widget.data.visibleAccounts,
+                forEntry: false,
                 data: widget.data,
                 onChanged: (value) {
                   if (value != null) {

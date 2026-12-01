@@ -29,7 +29,13 @@ class StartupDataRepository implements AppDataRepository {
   @override
   Future<AppDataSnapshot> addTransactions(List<Transaction> transactions) =>
       writeCoordinator.run(() async {
-        final errors = validateTransactionsForWrite(transactions, snapshot);
+        // The form snapshot doesn't contain the ledger. The synced repository
+        // checks closing balances against the full history before upload.
+        final errors = validateTransactionsForWrite(
+          transactions,
+          snapshot,
+          hasFullLedger: false,
+        );
         if (errors.isNotEmpty) throw StateError(errors.join(' '));
         final batchId = 'startup-${DateTime.now().microsecondsSinceEpoch}';
         await outbox.enqueueBatch(batchId: batchId, transactions: transactions);

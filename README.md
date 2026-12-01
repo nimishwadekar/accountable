@@ -20,6 +20,12 @@ If the milestone start date is still in the legacy `Achievements!H1:H2` range, c
 
 The `DailyAccountBalances` sheet uses `balance_id,balance_date,account_id,balance,retrieved_at`; remove the old `balance_usd` column and place `retrieved_at` in column E. USD balances are calculated from the native balance and the applicable exchange rate. Daily exchange rates, account balances, and net worth are stored as change points; readers carry the last value forward through the metadata checkpoint. Use **Settings → Rebuild daily tables** to compact existing dense history.
 
+## Vaults
+
+Manually add `parent_account_id` as column I in the live `Accounts` sheet, even if you don't use vaults. Leave it blank on physical accounts. To create a vault, add an account row with its own ID, its parent's ID in column I, the same currency and account type as the parent, and a zero opening balance. Fund it with a normal transfer. There is no in-app creation or automatic Sheet migration. If you backdate a vault into already-processed history, the app may prompt you to rebuild daily tables.
+
+An account can only close with a zero end-of-day balance. Settle the balance on or before the closing date, including each vault's balance if closing its parent.
+
 ## Local development
 
 ```bash

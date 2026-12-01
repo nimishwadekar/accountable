@@ -9,6 +9,7 @@ import '../formatters.dart';
 import '../theme/design_tokens.dart';
 import 'transaction_entry_layout.dart';
 import 'transaction_form_selectors.dart';
+import 'account_visuals.dart';
 import 'transaction_builder.dart';
 
 export 'transaction_builder.dart';
@@ -313,10 +314,15 @@ extension _TransactionFormSheetBuilder on _TransactionFormSheetState {
       decoration: InputDecoration(labelText: label),
       validator: (value) => value == null ? 'Choose an account.' : null,
       items: [
-        for (final account in accounts)
+        for (final account in widget.data.groupedAccounts(accounts))
           DropdownMenuItem(
             value: account.id,
-            child: Text('${account.name} · ${account.currencyId}'),
+            child: accountDropdownLabel(
+              account,
+              widget.data,
+              forEntry: true,
+              showCurrency: true,
+            ),
           ),
       ],
       onChanged: onChanged,

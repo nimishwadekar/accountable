@@ -31,6 +31,7 @@ class Account {
     required this.openingDate,
     required this.closingDate,
     required this.usesManualValuations,
+    this.parentAccountId,
   });
 
   final String id;
@@ -41,6 +42,9 @@ class Account {
   final DateTime openingDate;
   final DateTime? closingDate;
   final bool usesManualValuations;
+  final String? parentAccountId;
+
+  String get physicalAccountId => parentAccountId ?? id;
 
   AccountType get accountTypeKind => AccountType.parse(accountType);
 

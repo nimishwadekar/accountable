@@ -31,9 +31,10 @@ void main() {
                   onTemplateUpdated: (_) async {},
                   restrictedStartup: true,
                   startupError: 'The local batch is waiting for sign-in.',
-                  onStartupSignIn: () async {
-                    signIns++;
-                  },
+                  startupConnectionAction: TextButton(
+                    onPressed: () => signIns++,
+                    child: const Text('Sign in to sync'),
+                  ),
                   onRetryOutbox: () async {
                     retries++;
                   },

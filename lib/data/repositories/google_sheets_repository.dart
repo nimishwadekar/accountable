@@ -8,6 +8,7 @@ import '../models/models.dart';
 import '../net_worth_achievement_calculator.dart';
 import '../sources/google_sheets_api.dart';
 import '../table_schema.dart';
+import 'account_closure_validator.dart';
 import 'data_load_exception.dart';
 import 'display_preference_manager.dart';
 import 'data_validation_failure.dart';
@@ -388,6 +389,12 @@ class GoogleSheetsAppDataRepository implements AppDataRepository {
       );
     }
 
+    final closureIssues = validateAccountClosures(
+      current,
+      additionalTransactions: migrations,
+    );
+    if (closureIssues.isNotEmpty) throw DataValidationFailure(closureIssues);
+
     await api.insertRowsAndCopyValues(
       sourceSheetName: 'TransactionsToMigrate',
       destinationSheetName: 'Transactions',
@@ -726,6 +733,9 @@ class GoogleSheetsAppDataRepository implements AppDataRepository {
         metadata: metadata,
         dailyProcessedThrough: dailyProcessedThrough,
       );
+      final closureIssues = validateAccountClosures(snapshot);
+      if (closureIssues.isNotEmpty) throw DataValidationFailure(closureIssues);
+
       final achievementEvaluation = NetWorthAchievementCalculator.evaluate(
         dailyNetWorth: dailyNetWorth,
         trackingStartDate: achievementStartDate!,
@@ -796,16 +806,23 @@ class GoogleSheetsAppDataRepository implements AppDataRepository {
     List<List<String>> rows,
     RuntimeTableSchema schema,
   ) {
+    // Don't synthesize the new Accounts header for an unmodified live sheet.
+    final isAccounts = schema == RuntimeTableSchemas.accounts;
+    final columnCount = isAccounts && rows.isNotEmpty
+        ? rows.first.length
+        : schema.columnCount;
     return [
       for (var rowIndex = 0; rowIndex < rows.length; rowIndex++)
-        if (rowIndex == 0 && _matchesHeaderPrefix(rows[rowIndex], schema))
+        if (rowIndex == 0 &&
+            !isAccounts &&
+            _matchesHeaderPrefix(rows[rowIndex], schema))
           schema.headers
         else
           [
             ...rows[rowIndex],
             for (
               var index = rows[rowIndex].length;
-              index < schema.columnCount;
+              index < columnCount;
               index++
             )
               '',

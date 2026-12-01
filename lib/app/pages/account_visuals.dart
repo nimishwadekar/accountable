@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../data/app_data_snapshot.dart';
 import '../../data/models/models.dart';
 import '../theme/design_tokens.dart';
 
@@ -86,3 +87,36 @@ Color accountTypeColor(Account account) {
 }
 
 String accountTypeLabel(Account account) => account.accountTypeKind.displayName;
+String accountSelectionLabel(
+  Account account,
+  AppDataSnapshot data, {
+  bool forEntry = false,
+  bool includeParent = true,
+}) {
+  final parent = data.accountsById[account.parentAccountId];
+  if (includeParent && parent != null) {
+    return '${account.name} · ${parent.name}';
+  }
+  if (forEntry && data.vaultsFor(account.id).isNotEmpty) {
+    return '${account.name} · Unallocated';
+  }
+  return account.name;
+}
+
+Widget accountDropdownLabel(
+  Account account,
+  AppDataSnapshot data, {
+  bool forEntry = false,
+  bool showCurrency = false,
+}) => Padding(
+  padding: EdgeInsetsDirectional.only(
+    start: account.parentAccountId == null ? 0 : AppSpacing.md,
+  ),
+  child: Text(
+    [
+      accountSelectionLabel(account, data, forEntry: forEntry),
+      if (showCurrency) account.currencyId,
+    ].join(' · '),
+    overflow: TextOverflow.ellipsis,
+  ),
+);

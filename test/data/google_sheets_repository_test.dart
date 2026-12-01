@@ -9,6 +9,43 @@ import 'package:accountable/data/data.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('requires the Accounts column to be added manually', () async {
+    final tables = await _fixtureTables();
+    tables[GoogleSheetsRanges.accounts] = [
+      for (final row in tables[GoogleSheetsRanges.accounts]!)
+        row.take(8).toList(),
+    ];
+    await expectLater(
+      GoogleSheetsAppDataRepository(_FakeSheetsClient(tables)).load(),
+      throwsA(
+        isA<DataValidationFailure>().having(
+          (error) => error.toString(),
+          'message',
+          contains('missing the parent_account_id column'),
+        ),
+      ),
+    );
+  });
+
+  test('rejects a nonzero closing balance in the source ledger', () async {
+    final tables = await _fixtureTables();
+    tables[GoogleSheetsRanges.accounts]!.singleWhere(
+      (row) => row.first == 'sbi_nro',
+    )[4] = '20001';
+    await expectLater(
+      GoogleSheetsAppDataRepository(_FakeSheetsClient(tables)).load(),
+      throwsA(
+        isA<DataValidationFailure>().having(
+          (error) => error.toString(),
+          'message',
+          contains(
+            'SBI NRO (sbi_nro) closes on 2026-10-11 with a non-zero end-of-day balance: 1 INR',
+          ),
+        ),
+      ),
+    );
+  });
+
   test('maps Sheets table ranges into the domain snapshot', () async {
     final tables = await _fixtureTables();
 

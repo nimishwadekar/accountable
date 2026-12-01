@@ -1,5 +1,6 @@
 import '../app_data_snapshot.dart';
 import '../models/models.dart';
+import 'account_closure_validator.dart';
 
 List<String> validateManualValuationsForWrite(
   Iterable<DailyManualValuation> valuations,
@@ -50,10 +51,20 @@ List<String> validateManualValuationsForWrite(
     }
   }
 
+  if (errors.isEmpty) {
+    errors.addAll(
+      validateAccountClosures(
+        data,
+        additionalValuations: valuations,
+        accountIds: valuations.map((valuation) => valuation.accountId).toSet(),
+      ).map((issue) => issue.message),
+    );
+  }
   return errors;
 }
 
-DateTime _dateOnly(DateTime value) => DateTime.utc(value.year, value.month, value.day);
+DateTime _dateOnly(DateTime value) =>
+    DateTime.utc(value.year, value.month, value.day);
 
 String _dateKey(DateTime value) =>
     '${value.year.toString().padLeft(4, '0')}-'

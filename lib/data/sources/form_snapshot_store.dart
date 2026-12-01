@@ -27,7 +27,7 @@ class FormSnapshot {
     required Map<String, String> tables,
   }) : tables = Map.unmodifiable(tables);
 
-  static const currentSchemaVersion = 1;
+  static const currentSchemaVersion = 2;
 
   final int schemaVersion;
   final DateTime savedAt;
@@ -66,6 +66,7 @@ class FormSnapshot {
             date(account.openingDate),
             account.closingDate == null ? '' : date(account.closingDate!),
             account.usesManualValuations.toString().toUpperCase(),
+            account.parentAccountId ?? '',
           ],
       ]),
       RuntimeTableSchemas.categories.name: csv.encode([
@@ -223,7 +224,10 @@ class SharedPreferencesFormSnapshotStore implements FormSnapshotStore {
       if (decoded is! Map) {
         throw const FormatException('The form snapshot is not an object.');
       }
-      return FormSnapshot.fromJson(decoded.cast<String, dynamic>());
+      final snapshot = FormSnapshot.fromJson(decoded.cast<String, dynamic>());
+      return snapshot.schemaVersion == FormSnapshot.currentSchemaVersion
+          ? snapshot
+          : null;
     } on StateError {
       return null;
     }

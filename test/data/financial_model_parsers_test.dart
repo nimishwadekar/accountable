@@ -319,6 +319,7 @@ void main() {
             '2026-01-01',
             '',
             'FALSE',
+            '',
           ],
           [
             'broken',
@@ -329,6 +330,7 @@ void main() {
             '2026-01-01',
             '',
             'FALSE',
+            '',
           ],
         ]),
         currencies,

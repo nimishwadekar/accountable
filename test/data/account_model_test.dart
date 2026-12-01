@@ -10,16 +10,16 @@ void main() {
 
     expect(
       () => ModelParsers.parseAccounts(
-        'account_id,name,account_type,currency,opening_balance,opening_date,closing_date,uses_manual_valuations\n'
-        'brokerage,Brokerage,asset,USD,100,2026-01-01,,TRUE\n',
+        'account_id,name,account_type,currency,opening_balance,opening_date,closing_date,uses_manual_valuations,parent_account_id\n'
+        'brokerage,Brokerage,asset,USD,100,2026-01-01,,TRUE,\n',
         currencies,
       ),
       throwsFormatException,
     );
     expect(
       () => ModelParsers.parseAccounts(
-        'account_id,name,account_type,currency,opening_balance,opening_date,closing_date,uses_manual_valuations\n'
-        'checking,Checking,cash,USD,0,2026-01-01,,true\n',
+        'account_id,name,account_type,currency,opening_balance,opening_date,closing_date,uses_manual_valuations,parent_account_id\n'
+        'checking,Checking,cash,USD,0,2026-01-01,,true,\n',
         currencies,
       ),
       throwsFormatException,
@@ -33,8 +33,8 @@ void main() {
 
     expect(
       () => ModelParsers.parseAccounts(
-        'account_id,name,account_type,currency,opening_balance,opening_date,closing_date,uses_manual_valuations\n'
-        'checking,Checking,cash,USD,0,2026-01-02,2026-01-01,FALSE\n',
+        'account_id,name,account_type,currency,opening_balance,opening_date,closing_date,uses_manual_valuations,parent_account_id\n'
+        'checking,Checking,cash,USD,0,2026-01-02,2026-01-01,FALSE,\n',
         currencies,
       ),
       throwsFormatException,

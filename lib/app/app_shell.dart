@@ -65,7 +65,7 @@ class AppShell extends StatefulWidget {
     super.key,
     required this.dataRepository,
     this.restrictedStartup = false,
-    this.onStartupSignIn,
+    this.startupConnectionAction,
     this.startupError,
     this.onRetryOutbox,
     this.onTransactionFormActiveChanged,
@@ -83,7 +83,7 @@ class AppShell extends StatefulWidget {
 
   final AppDataRepository dataRepository;
   final bool restrictedStartup;
-  final Future<void> Function()? onStartupSignIn;
+  final Widget? startupConnectionAction;
   final String? startupError;
   final Future<void> Function()? onRetryOutbox;
   final ValueChanged<bool>? onTransactionFormActiveChanged;
@@ -546,7 +546,7 @@ class _AppShellState extends State<AppShell> {
         onTemplateUpdated: _updateTemplate,
         allowTemplateManagement: !widget.restrictedStartup,
         restrictedStartup: widget.restrictedStartup,
-        onStartupSignIn: widget.onStartupSignIn,
+        startupConnectionAction: widget.startupConnectionAction,
         startupError: widget.startupError,
         onRetryOutbox: widget.onRetryOutbox,
         onTransactionFormActiveChanged: widget.onTransactionFormActiveChanged,

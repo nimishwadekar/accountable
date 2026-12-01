@@ -126,6 +126,44 @@ class AppDataSnapshot {
   final DateTime? dailyProcessedThrough;
 
   final Map<String, Account> accountsById;
+  late final Map<String, List<Account>> vaultsByParentId = Map.unmodifiable({
+    for (final entry in _groupVaults(orderedAccounts).entries)
+      entry.key: List<Account>.unmodifiable(entry.value),
+  });
+
+  static Map<String, List<Account>> _groupVaults(Iterable<Account> accounts) {
+    final groups = <String, List<Account>>{};
+    for (final account in accounts) {
+      final parentId = account.parentAccountId;
+      if (parentId != null) (groups[parentId] ??= []).add(account);
+    }
+    return groups;
+  }
+
+  List<Account> vaultsFor(String accountId) =>
+      vaultsByParentId[accountId] ?? const [];
+
+  Set<String> accountFilterIds(String id) => {
+    id,
+    for (final vault in vaultsFor(id)) vault.id,
+  };
+
+  /// Groups the supplied (already filtered and ordered) accounts without
+  /// hiding an eligible vault whose parent isn't in the list.
+  Iterable<Account> groupedAccounts(Iterable<Account> accounts) sync* {
+    final ids = accounts.map((account) => account.id).toSet();
+    final children = _groupVaults(accounts);
+    for (final account in accounts) {
+      if (ids.contains(account.parentAccountId)) continue;
+      yield account;
+      yield* children[account.id] ?? const [];
+    }
+  }
+
+  Money physicalLedgerBalance(String accountId) => vaultsFor(accountId).fold(
+    ledgerBalances[accountId]!,
+    (total, vault) => total + ledgerBalances[vault.id]!,
+  );
   final Map<String, Category> categoriesById;
   final Map<String, CurrencyDefinition> currenciesById;
   final Map<String, Tag> tagsById;

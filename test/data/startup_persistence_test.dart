@@ -39,7 +39,7 @@ void main() {
       await store.write(snapshot);
 
       final loaded = await store.read();
-      expect(loaded?.schemaVersion, 1);
+      expect(loaded?.schemaVersion, FormSnapshot.currentSchemaVersion);
       expect(loaded?.savedAt, DateTime.utc(2026, 1, 2));
       expect(loaded?.dataSource, 'sheets');
       expect(loaded?.tables, snapshot.tables);
@@ -324,6 +324,46 @@ void main() {
     await store.clear();
     expect(await store.read(), isNull);
   });
+
+  test(
+    'ignores an outdated form snapshot without touching the outbox',
+    () async {
+      final preferences = SharedPreferencesAsync();
+      final formStore = SharedPreferencesFormSnapshotStore(
+        preferences: preferences,
+      );
+      final outbox = SharedPreferencesTransactionOutboxStore(
+        preferences: preferences,
+      );
+      final oldSnapshot = FormSnapshot(
+        schemaVersion: FormSnapshot.currentSchemaVersion - 1,
+        savedAt: DateTime.utc(2026, 1, 2),
+        dataSource: 'sheets',
+        tables: {
+          for (final table in formSnapshotTableNames) table: 'old $table',
+        },
+      );
+      await formStore.write(oldSnapshot);
+      await outbox.enqueueBatch(
+        batchId: 'cache-test',
+        transactions: [transaction],
+      );
+      addTearDown(() async {
+        await formStore.clear();
+        await outbox.removeBatch('cache-test');
+      });
+
+      expect(await formStore.read(), isNull);
+      expect((await outbox.read()).single.transaction.id, transaction.id);
+
+      final current = FormSnapshot.fromData(
+        await AssetAppDataRepository().load(),
+        dataSource: 'sheets',
+      );
+      await formStore.write(current);
+      expect((await formStore.read())?.tables, current.tables);
+    },
+  );
 
   test(
     'outbox preserves transaction data and groups entries by batch',

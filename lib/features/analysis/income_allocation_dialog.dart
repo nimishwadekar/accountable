@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../app/amount_input_formatter.dart';
 import '../../app/error_dialog.dart';
 import '../../app/pages/transaction_entry_layout.dart';
+import '../../app/pages/account_visuals.dart';
 import '../../app/theme/design_tokens.dart';
 import '../../data/data.dart';
 
@@ -151,10 +152,16 @@ class _IncomeAllocationDialogState extends State<IncomeAllocationDialog> {
                         label: 'Income Account',
                         value: _incomeAccountId,
                         items: [
-                          for (final account in accounts)
+                          for (final account in widget.data.groupedAccounts(
+                            accounts,
+                          ))
                             DropdownMenuItem(
                               value: account.id,
-                              child: Text(account.name),
+                              child: accountDropdownLabel(
+                                account,
+                                widget.data,
+                                forEntry: true,
+                              ),
                             ),
                         ],
                         onChanged: (value) =>

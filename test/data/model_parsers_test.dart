@@ -21,8 +21,8 @@ INR,₹,2
 ''';
 
   const accountsCsv = '''
-account_id,name,account_type,currency,opening_balance,opening_date,closing_date,uses_manual_valuations
-checking,Checking,cash,USD,1000,2026-10-01,,FALSE
+account_id,name,account_type,currency,opening_balance,opening_date,closing_date,uses_manual_valuations,parent_account_id
+checking,Checking,cash,USD,1000,2026-10-01,,FALSE,
 ''';
 
   test('parses the current fixture tables together', () async {
@@ -240,7 +240,10 @@ transaction_id,date,description,category,transaction_type,source_amount,source_a
 
     expect(migrations.issues, isEmpty);
     expect(migrations.values.single.id, 'migration-pending-2');
-    expect(migrations.values.single.createdAt, DateTime.utc(2026, 10, 5, 0, 0, 0, 0, 2));
+    expect(
+      migrations.values.single.createdAt,
+      DateTime.utc(2026, 10, 5, 0, 0, 0, 0, 2),
+    );
     expect(
       () => ModelParsers.parseTransactions(
         source,

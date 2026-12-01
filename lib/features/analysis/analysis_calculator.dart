@@ -106,18 +106,26 @@ class AnalysisCalculator {
       return _manualAccountBalanceSeries(account!, range);
     }
 
-    final balances =
-        (data.dailyBalancesByAccountId[accountId] ??
-                const <DailyAccountBalance>[])
-            .toList()
-          ..sort((a, b) => a.date.compareTo(b.date));
+    final balances = _LedgerBalanceCursor(
+      data.dailyBalancesByAccountId[accountId] ?? const [],
+    );
+    final vaults = [
+      for (final vault in data.vaultsFor(accountId))
+        (
+          opening: _dateOnly(vault.openingDate),
+          closing: vault.closingDate == null
+              ? null
+              : _dateOnly(vault.closingDate!),
+          balance: _LedgerBalanceCursor(
+            data.dailyBalancesByAccountId[vault.id] ?? const [],
+          ),
+        ),
+    ];
     final values = <AccountBalancePoint>[];
     final missingDates = <DateTime>[];
     final unavailableDates = <DateTime>[];
     final currency = data.currenciesById[account!.currencyId]!;
     final historyEnd = data.dailyHistoryThrough;
-    var balanceIndex = 0;
-    DailyAccountBalance? latestBalance;
     var date = _dateOnly(range.start);
     final end = _dateOnly(range.end);
     while (!date.isAfter(end)) {
@@ -126,19 +134,30 @@ class AnalysisCalculator {
         date = date.add(const Duration(days: 1));
         continue;
       }
-      while (balanceIndex < balances.length &&
-          !_dateOnly(balances[balanceIndex].date).isAfter(date)) {
-        latestBalance = balances[balanceIndex++];
+      var amount = balances.advanceTo(date)?.balance;
+      if (amount != null) {
+        for (final vault in vaults) {
+          if (date.isBefore(vault.opening) ||
+              (vault.closing != null && date.isAfter(vault.closing!))) {
+            continue;
+          }
+          final row = vault.balance.advanceTo(date);
+          if (row == null || _dateOnly(row.date).isBefore(vault.opening)) {
+            amount = null;
+            break;
+          }
+          amount = amount! + row.balance;
+        }
       }
-      if (latestBalance == null) {
+      if (amount == null) {
         missingDates.add(date);
       } else {
-        final usdAmount = _usdAtDate(latestBalance.balance, currency, date);
+        final usdAmount = _usdAtDate(amount, currency, date);
         if (usdAmount == null) unavailableDates.add(date);
         values.add(
           AccountBalancePoint(
             date: date,
-            nativeAmount: latestBalance.balance,
+            nativeAmount: amount,
             usdAmount: usdAmount,
           ),
         );
@@ -279,5 +298,21 @@ class AnalysisCalculator {
 
   static DateTime _dateOnly(DateTime value) {
     return DateTime.utc(value.year, value.month, value.day);
+  }
+}
+
+class _LedgerBalanceCursor {
+  _LedgerBalanceCursor(this.rows);
+
+  final List<DailyAccountBalance> rows;
+  int _index = 0;
+  DailyAccountBalance? _latest;
+
+  DailyAccountBalance? advanceTo(DateTime date) {
+    while (_index < rows.length &&
+        !AnalysisCalculator._dateOnly(rows[_index].date).isAfter(date)) {
+      _latest = rows[_index++];
+    }
+    return _latest;
   }
 }

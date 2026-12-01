@@ -401,7 +401,7 @@ See the behavior in [`FUNCTIONAL_SPEC.md`](./FUNCTIONAL_SPEC.md). The browser-pe
 
 A possible future zero-cost architecture is an Apps Script backend between Flutter and Sheets. It could own Sheets authorization, reads/writes, daily catch-up, and manual rebuilds. Authentication, CORS, endpoint protection, Script Properties, and Apps Script quotas must be planned before implementation. The current direct OAuth/Sheets architecture remains active for now.
 - Separate a Google OAuth/Sheets API service from repositories; the service handles tokens, range reads, batch reads, row appends, and full-rebuild writes, while repositories map API data into domain models.
-- Use A1 ranges based on current tab names and headers, such as `Transactions!A:K`, `Accounts!A:H`, and daily date-column ranges; spreadsheet ID is the only spreadsheet-specific configuration value.
+- Use A1 ranges based on current tab names and headers, such as `Transactions!A:K`, `Accounts!A:I`, and daily date-column ranges; spreadsheet ID is the only spreadsheet-specific configuration value.
 - After authentication and startup catch-up, read all current runtime tables; support appending new transactions and the confirmed manual full rebuild, while editing and deletion remain deferred.
 - Run startup catch-up sequentially: catch up `DailyExchangeRates` first, then `DailyAccountBalances`, then `DailyNetWorth`.
 - If catch-up fails partway through, leave completed rows untouched and retry idempotently from each table's latest date on the next launch.
