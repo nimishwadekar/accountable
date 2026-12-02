@@ -30,7 +30,9 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('1M'), findsNWidgets(2));
+    // Two range pickers plus two average selectors offer a 1M chip on the
+    // default one-month range.
+    expect(find.text('1M'), findsNWidgets(4));
     for (final preset in ['3M', '6M', 'YTD', '1Y', '5Y', 'MAX']) {
       expect(find.text(preset), findsNWidgets(2), reason: '$preset visible');
     }
@@ -48,6 +50,8 @@ void main() {
 
     await tester.tap(find.text('3M').first);
     await tester.pump();
+    // Only the range pickers show 3M: the fixture's history is shorter than
+    // three months, so the clamped range never fits a 3M average tile.
     expect(find.text('3M'), findsNWidgets(2));
     final primaryColor = AppTheme.light().colorScheme.onPrimary;
     expect(
@@ -110,9 +114,12 @@ void main() {
       );
       await tester.pump();
 
-      for (final preset in ['1M', '3M', '6M', 'YTD', '1Y', '5Y', 'MAX']) {
+      // The average selectors offer up to 1M on the default range, so only
+      // the 1M label appears twice more than the range pickers.
+      for (final preset in ['3M', '6M', 'YTD', '1Y', '5Y', 'MAX']) {
         expect(find.text(preset), findsNWidgets(2), reason: '${size.width}px');
       }
+      expect(find.text('1M'), findsNWidgets(4), reason: '${size.width}px');
       expect(find.byType(PopupMenuButton<AnalysisRangePreset>), findsNothing);
       final selectedText = tester.getRect(find.text('1M').first);
       final selectedChip = tester.getRect(

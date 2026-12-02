@@ -259,7 +259,7 @@ The Overview page shows:
 - Amounts use currency symbols with a separating space and thousands separators.
 - Main positive amounts are green and main negative amounts are red.
 - Menu labels and screen titles use title capitalization.
-- Chart x-axis labels use `dd-MMM` dates; y-axis labels and tooltips use grouped amounts.
+- Chart x-axis labels use `dd-MMM` dates; y-axis labels and tooltips use grouped amounts. Hover dates render as day-month-year ("3 Oct 2026").
 - Chart limits are not labeled; positive/negative lines and tooltip foregrounds use green/red by value.
 - Positive main amounts are green; negative main amounts are red.
 - Current Account Balances excludes manual valuation accounts.
@@ -373,6 +373,11 @@ The first Analysis page contains:
 - Inclusive calendar-date ranges.
 - Missing-data warnings above affected charts.
 - Interactive line charts using `fl_chart`.
+- Stepped X axis for long ranges: a series longer than 365 points is divided into day windows (`step = ceil(spanDays / 365)`) and each window renders its **last** value, so every shown value is the real value as of that date — level series are never averaged. The first and last points are always kept, so the chart spans the true range and ends on the current value, and windows with no points emit nothing, preserving gaps. Ranges up to about a year render every day unchanged.
+- Scrubbing snaps to the nearest previous point — the point at or before the pointer — and a pointer beyond the last point keeps the last point selected.
+- An **Average over** selector beside each range picker: None, 1W, 2W, 1M, 3M, 1Y. Windows are calendar tiles — Monday–Sunday weeks, ISO-week-pair fortnights (the grid restarts with week 1 of each ISO year), calendar months, calendar quarters, and calendar years. Only windows whose period fits the selected range are offered (YTD early in the year offers only None), and each chart's selection persists across sessions. A stored window the current range cannot show silently falls back to None without overwriting the stored preference. The first and last tiles are partial when history starts or ends mid-period, and tiles average the days that have values. Tiles are computed with lookback before the range so a tile the range crops still uses its complete period of data.
+- With an average selected, the chart becomes the average graph: the tiles are its data — one point per tile on a tile-indexed X axis — so the daily line is replaced, not overlaid, and the daily values survive only through a faint min–max band behind the average line. Axis labels name the tiles ("2-8 May", "March 2026", "Jan-Mar 2026", "2026"), and hovering shows the tile's full date range ("2-8 May 2026", "1-31 March 2026") with its average, maximum, and minimum on a single line, separated by vertical bars — the maximum and minimum smaller than the average and colored green/grey/red by their own change. The label-clearance rule that keeps the value label from intersecting the graph applies to the band's max line as well as the main line. Selecting None restores the daily line.
+- Both selector rows carry a caption to the left of the chips — "Date Range" and "Average Over" — in the chips' text style; the captions wrap under extreme text scales, and the chips share identical pill formatting.
 - Monthly spending and income category breakdowns, including a tag filter.
 - An error replacing the entire Analysis page when category conversion lacks historical FX data; the error lists missing currency/date pairs and offers a daily-table rebuild.
 - Income-allocation progress shown in the income account's native currency.

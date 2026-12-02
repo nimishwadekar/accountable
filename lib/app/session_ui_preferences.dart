@@ -12,6 +12,8 @@ class SessionUiPreferences {
   String? analysisAccountUnit;
   String? netWorthRangePreset;
   String? accountRangePreset;
+  String? netWorthAverageWindow;
+  String? accountAverageWindow;
   String? analysisMonth;
   String? analysisTagId;
   String? transactionType;
@@ -26,6 +28,8 @@ class SessionUiPreferences {
     analysisAccountUnit = null;
     netWorthRangePreset = null;
     accountRangePreset = null;
+    netWorthAverageWindow = null;
+    accountAverageWindow = null;
     analysisMonth = null;
     analysisTagId = null;
     transactionType = null;
@@ -51,6 +55,8 @@ class SessionUiPreferences {
     add('analysis_account_unit', analysisAccountUnit);
     add('net_worth_range_preset', netWorthRangePreset);
     add('account_range_preset', accountRangePreset);
+    add('net_worth_average_window', netWorthAverageWindow);
+    add('account_average_window', accountAverageWindow);
     add('analysis_month', analysisMonth);
     add('analysis_tag_id', analysisTagId);
     add('transaction_type', transactionType);

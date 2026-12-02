@@ -87,14 +87,22 @@ void main() {
     );
     await tester.pump();
     expect(tester.widget<LineChart>(chart).data.maxY, initialMaxY);
-    expect(find.text('Oct 3, 2026'), findsOneWidget);
+    // Scrubbing snaps to the nearest previous point: 40% across a 4-day
+    // chart lands between Oct 2 and Oct 3, so Oct 2 is selected.
+    expect(find.text('2 Oct 2026'), findsOneWidget);
 
     await gesture.moveTo(
       Offset(chartRect.left + chartRect.width * 0.9, chartRect.center.dy),
     );
     await tester.pump();
     expect(tester.widget<LineChart>(chart).data.maxY, initialMaxY);
-    expect(find.text('Oct 4, 2026'), findsOneWidget);
+    expect(find.text('3 Oct 2026'), findsOneWidget);
+
+    // A pointer beyond the last point keeps the last point selected.
+    await gesture.moveTo(Offset(chartRect.right - 2, chartRect.center.dy));
+    await tester.pump();
+    expect(tester.widget<LineChart>(chart).data.maxY, initialMaxY);
+    expect(find.text('4 Oct 2026'), findsOneWidget);
 
     await gesture.moveTo(
       Offset(chartRect.left + chartRect.width * 0.1, chartRect.center.dy),
@@ -103,5 +111,6 @@ void main() {
     expect(tester.widget<LineChart>(chart).data.maxY, initialMaxY);
     await gesture.up();
     await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 }

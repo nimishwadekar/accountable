@@ -8,6 +8,7 @@ import 'package:accountable/app/session_ui_preferences.dart';
 import 'package:accountable/app/theme/app_theme.dart';
 import 'package:accountable/app/pages/app_pages.dart';
 import 'package:accountable/data/data.dart';
+import 'package:accountable/features/analysis/analysis_chart_widgets.dart';
 import 'package:accountable/features/analysis/analysis_page.dart';
 
 void main() {
@@ -61,7 +62,8 @@ void main() {
       lessThan(tester.getRect(find.text('Net worth (USD)')).top),
     );
     expect(find.text('View missing data'), findsOneWidget);
-    expect(find.text('1M'), findsNWidgets(2));
+    // Two range pickers plus two average selectors each show a 1M chip.
+    expect(find.text('1M'), findsNWidgets(4));
     // The default one-month window slides with today's date and may no longer
     // overlap the fixture history; select all history on both charts so the
     // chart assertions stay stable across run dates.
@@ -141,5 +143,95 @@ void main() {
     expect(find.text('All Time'), findsOneWidget);
     expect(find.text('Food & Drinks'), findsWidgets);
     expect(find.textContaining('No categorized values'), findsNothing);
+  });
+
+  testWidgets('average windows follow the range and fall back to none', (
+    tester,
+  ) async {
+    await SessionUiPreferences.instance.startSession();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final data = fixtureData;
+    Finder averageOption(AnalysisAverageWindow window) =>
+        find.byKey(ValueKey<String>('average-option-${window.name}'));
+    int chartsWithBand() => tester
+        .widgetList<LineChart>(find.byType(LineChart))
+        .where((chart) => chart.data.betweenBarsData.isNotEmpty)
+        .length;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(body: AnalysisPage(data: data)),
+      ),
+    );
+    await tester.pump();
+
+    // The fixture history is a few days of October 2026, so even the widest
+    // range only fits windows up to 1M; the selector offers nothing beyond
+    // it. Both chart sections render their own selector rows.
+    expect(find.text('Date Range'), findsNWidgets(2));
+    expect(find.text('Average Over'), findsNWidgets(2));
+    expect(averageOption(AnalysisAverageWindow.oneWeek), findsNWidgets(2));
+    expect(averageOption(AnalysisAverageWindow.oneMonth), findsNWidgets(2));
+    expect(averageOption(AnalysisAverageWindow.threeMonths), findsNothing);
+    expect(averageOption(AnalysisAverageWindow.oneYear), findsNothing);
+
+    // The default 1M range predates the fixture data, so switch both charts
+    // to all history to get rendered charts with points.
+    await tester.ensureVisible(find.text('MAX').first);
+    await tester.tap(find.text('MAX').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('MAX').last);
+    await tester.tap(find.text('MAX').last);
+    await tester.pumpAndSettle();
+
+    // Selecting a window replaces the daily line with the tile average as
+    // the main line, plus the min–max band behind it.
+    await tester.ensureVisible(
+      averageOption(AnalysisAverageWindow.oneWeek).first,
+    );
+    await tester.tap(averageOption(AnalysisAverageWindow.oneWeek).first);
+    await tester.pumpAndSettle();
+    expect(chartsWithBand(), 1);
+    final averageChart = tester
+        .widgetList<LineChart>(find.byType(LineChart))
+        .firstWhere((chart) => chart.data.betweenBarsData.isNotEmpty);
+    expect(averageChart.data.lineBarsData, hasLength(3));
+
+    // A stored window the selected account's range cannot show silently
+    // falls back to None without overwriting the stored preference: SBI NRO
+    // lived for ten days, too short for a 1M average.
+    await tester.ensureVisible(
+      averageOption(AnalysisAverageWindow.oneMonth).last,
+    );
+    await tester.tap(averageOption(AnalysisAverageWindow.oneMonth).last);
+    await tester.pumpAndSettle();
+    expect(chartsWithBand(), 2);
+
+    await tester.ensureVisible(find.text('Chase Checking'));
+    await tester.tap(find.text('Chase Checking'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'SBI NRO'));
+    await tester.pumpAndSettle();
+
+    expect(
+      chartsWithBand(),
+      1,
+      reason:
+          'The ten-day account cannot show a 1M average; the account '
+          'chart must fall back to None while the net worth chart keeps 1W.',
+    );
+    expect(
+      averageOption(AnalysisAverageWindow.oneMonth),
+      findsOneWidget,
+      reason: 'The account selector no longer offers 1M.',
+    );
+    expect(
+      SessionUiPreferences.instance.accountAverageWindow,
+      'oneMonth',
+      reason: 'The stored preference survives the fallback.',
+    );
+    expect(tester.takeException(), isNull);
   });
 }

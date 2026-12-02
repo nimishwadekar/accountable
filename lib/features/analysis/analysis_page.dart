@@ -73,6 +73,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
   late DateTimeRange? _netWorthRange;
   late AnalysisRangePreset _accountRangePreset;
   late DateTimeRange? _accountRange;
+  late AnalysisAverageWindow _netWorthAverageWindow;
+  late AnalysisAverageWindow _accountAverageWindow;
   String? _selectedAccountId;
   AccountChartUnit _accountChartUnit = AccountChartUnit.native;
   late CategoryAnalysisCalculator _categoryCalculator;
@@ -100,6 +102,10 @@ class _AnalysisPageState extends State<AnalysisPage> {
     _netWorthRange = _rangeForPreset(_netWorthRangePreset);
     _accountRangePreset = _storedPreset(session.accountRangePreset);
     _accountRange = _rangeForPreset(_accountRangePreset);
+    _netWorthAverageWindow = _storedAverageWindow(
+      session.netWorthAverageWindow,
+    );
+    _accountAverageWindow = _storedAverageWindow(session.accountAverageWindow);
     _selectedAccountId =
         widget.data.visibleAccounts.any(
           (account) => account.id == session.analysisAccountId,
@@ -430,18 +436,39 @@ class _AnalysisPageState extends State<AnalysisPage> {
         : '${formatDate(range.start)} – ${formatDate(range.end)}';
     return Tooltip(
       message: dateRange == null ? label : '$label: $dateRange',
-      child: Wrap(
-        spacing: AppSpacing.xs,
-        runSpacing: AppSpacing.xs,
-        crossAxisAlignment: WrapCrossAlignment.center,
+      child: Row(
         children: [
-          for (final preset in AnalysisRangePreset.values)
-            _buildRangeOption(
-              preset: preset,
-              selected: selectedPreset == preset,
-              onSelected: onSelected,
+          // Flexible so extreme text scales wrap the caption instead of
+          // overflowing the row.
+          Flexible(child: _buildSelectorRowLabel('Date Range')),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final preset in AnalysisRangePreset.values)
+                  _buildRangeOption(
+                    preset: preset,
+                    selected: selectedPreset == preset,
+                    onSelected: onSelected,
+                  ),
+              ],
             ),
+          ),
         ],
+      ),
+    );
+  }
+
+  /// The caption to the left of a selector's chips.
+  Widget _buildSelectorRowLabel(String text) {
+    return Text(
+      text,
+      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        fontWeight: FontWeight.w500,
       ),
     );
   }
@@ -496,8 +523,9 @@ class _AnalysisPageState extends State<AnalysisPage> {
 
   Widget _buildNetWorthSection(DailySeries<DailyNetWorthPoint> series) {
     final usd = widget.data.currenciesById['USD'];
+    final range = _netWorthRange!;
     final chartPoints = _cached(
-      'net-worth-chart:${_rangeKey(_netWorthRange!)}',
+      'net-worth-chart:${_rangeKey(range)}',
       () => [
         for (final point in series.points)
           ChartPoint(
@@ -506,16 +534,46 @@ class _AnalysisPageState extends State<AnalysisPage> {
           ),
       ],
     );
+    // Tiles are computed over the full materialized history so a tile the
+    // range crops still uses its complete period of data.
+    final window = _effectiveAverageWindow(_netWorthAverageWindow, range);
+    final averageStats = window == AnalysisAverageWindow.none
+        ? null
+        : _cached(
+            'net-worth-stats:${_rangeKey(range)}:${window.name}',
+            () => chartPeriodStats([
+              for (final value in widget.data.materializedDailyNetWorth(
+                through: range.end,
+              ))
+                ChartPoint(
+                  date: DateTime.utc(
+                    value.date.year,
+                    value.date.month,
+                    value.date.day,
+                  ),
+                  value: usd == null
+                      ? 0
+                      : value.amount.toMajorUnits(usd).toDouble(),
+                ),
+            ], window),
+          );
     return AnalysisChartSection(
       title: 'Net worth (USD)',
       subtitle: null,
       warning: null,
       cardBottomPadding: 0,
-      footer: _buildRangeSelector(
-        label: 'Net Worth Period',
-        selectedPreset: _netWorthRangePreset,
-        range: _netWorthRange,
-        onSelected: (preset) => _selectPreset(preset, forAccount: false),
+      footer: _buildChartFooters(
+        rangeSelector: _buildRangeSelector(
+          label: 'Net Worth Period',
+          selectedPreset: _netWorthRangePreset,
+          range: range,
+          onSelected: (preset) => _selectPreset(preset, forAccount: false),
+        ),
+        averageWindow: window,
+        selectedAverageWindow: _netWorthAverageWindow,
+        validAverageWindows: _validAverageWindows(range),
+        onAverageSelected: (value) =>
+            _selectAverageWindow(value, forAccount: false),
       ),
       child: series.points.isEmpty
           ? const EmptyState(message: 'No net-worth values in this period.')
@@ -524,6 +582,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
               color: _netChangeColor(chartPoints),
               currency: usd,
               axisLabel: 'Value (${usd?.id ?? 'USD'})',
+              averageStats: averageStats,
+              averageWindow: window,
             ),
     );
   }
@@ -541,37 +601,70 @@ class _AnalysisPageState extends State<AnalysisPage> {
     final useUsd =
         usd != null &&
         (accountIsUsd || _accountChartUnit == AccountChartUnit.usd);
+    List<ChartPoint> convertPoints(Iterable<AccountBalancePoint> values) => [
+      for (final point in values)
+        if (!useUsd || point.usdAmount != null)
+          ChartPoint(
+            date: point.date,
+            value: account?.isLiability == true
+                ? (useUsd
+                          ? point.usdAmount?.toMajorUnits(usd).toDouble() ?? 0
+                          : (currency == null
+                                ? 0.0
+                                : point.nativeAmount
+                                      .toMajorUnits(currency)
+                                      .toDouble()))
+                      .abs()
+                : (useUsd
+                      ? point.usdAmount?.toMajorUnits(usd).toDouble() ?? 0
+                      : (currency == null
+                            ? 0
+                            : point.nativeAmount
+                                  .toMajorUnits(currency)
+                                  .toDouble())),
+          ),
+    ];
     final chartPoints = series == null
         ? const <ChartPoint>[]
         : _cached(
             'account-chart:${account?.id ?? ''}:${_rangeKey(accountRange!)}:${useUsd ? 'usd' : 'native'}',
-            () => [
-              for (final point in series.points)
-                if (!useUsd || point.usdAmount != null)
-                  ChartPoint(
-                    date: point.date,
-                    value: account?.isLiability == true
-                        ? (useUsd
-                                  ? point.usdAmount
-                                            ?.toMajorUnits(usd)
-                                            .toDouble() ??
-                                        0
-                                  : (currency == null
-                                        ? 0.0
-                                        : point.nativeAmount
-                                              .toMajorUnits(currency)
-                                              .toDouble()))
-                              .abs()
-                        : (useUsd
-                              ? point.usdAmount?.toMajorUnits(usd).toDouble() ??
-                                    0
-                              : (currency == null
-                                    ? 0
-                                    : point.nativeAmount
-                                          .toMajorUnits(currency)
-                                          .toDouble())),
+            () => convertPoints(series.points),
+          );
+    // Tiles look back before the range start so a tile the range crops
+    // still uses its complete period of data; the walk clamps at the
+    // account's opening date.
+    final averageWindow = _effectiveAverageWindow(
+      _accountAverageWindow,
+      accountRange ?? _accountRange,
+    );
+    final averageStats =
+        series == null ||
+            account == null ||
+            accountRange == null ||
+            averageWindow == AnalysisAverageWindow.none
+        ? null
+        : _cached(
+            'account-stats:${account.id}:${_rangeKey(accountRange)}:${useUsd ? 'usd' : 'native'}:${averageWindow.name}',
+            () {
+              final extendedRange = _calculator.accountRange(
+                accountId: account.id,
+                requestedRange: DateTimeRange(
+                  start: accountRange.start.subtract(
+                    Duration(days: averageWindow.maxSpanDays + 1),
                   ),
-            ],
+                  end: accountRange.end,
+                ),
+              );
+              if (extendedRange == null) return const <ChartPeriodStat>[];
+              final extendedSeries = _calculator.accountBalanceSeries(
+                accountId: account.id,
+                range: extendedRange,
+              );
+              return chartPeriodStats(
+                convertPoints(extendedSeries.points),
+                averageWindow,
+              );
+            },
           );
 
     return AnalysisChartSection(
@@ -652,11 +745,20 @@ class _AnalysisPageState extends State<AnalysisPage> {
           ),
         ],
       ),
-      footer: _buildRangeSelector(
-        label: 'Account Period',
-        selectedPreset: _accountRangePreset,
-        range: accountRange ?? _accountRange,
-        onSelected: (preset) => _selectPreset(preset, forAccount: true),
+      footer: _buildChartFooters(
+        rangeSelector: _buildRangeSelector(
+          label: 'Account Period',
+          selectedPreset: _accountRangePreset,
+          range: accountRange ?? _accountRange,
+          onSelected: (preset) => _selectPreset(preset, forAccount: true),
+        ),
+        averageWindow: averageWindow,
+        selectedAverageWindow: _accountAverageWindow,
+        validAverageWindows: _validAverageWindows(
+          accountRange ?? _accountRange,
+        ),
+        onAverageSelected: (value) =>
+            _selectAverageWindow(value, forAccount: true),
       ),
       child: chartPoints.isEmpty
           ? const EmptyState(message: 'No account history is available.')
@@ -668,6 +770,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
               ),
               currency: useUsd ? usd : currency,
               isLiability: account?.isLiability == true,
+              averageStats: averageStats,
+              averageWindow: averageWindow,
               markers: account == null || accountRange == null
                   ? const []
                   : [
@@ -1029,6 +1133,168 @@ class _AnalysisPageState extends State<AnalysisPage> {
       session.accountRangePreset = preset.name;
     } else {
       session.netWorthRangePreset = preset.name;
+    }
+    unawaited(session.persist());
+  }
+
+  /// The footer rows shared by both chart sections: the range picker, and
+  /// below it the average selector when any window fits the range.
+  Widget _buildChartFooters({
+    required Widget rangeSelector,
+    required AnalysisAverageWindow averageWindow,
+    required AnalysisAverageWindow selectedAverageWindow,
+    required List<AnalysisAverageWindow> validAverageWindows,
+    required ValueChanged<AnalysisAverageWindow> onAverageSelected,
+  }) {
+    if (validAverageWindows.length <= 1) {
+      // Only "None" fits (e.g. YTD early in the year): skip the row.
+      return rangeSelector;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        rangeSelector,
+        const SizedBox(height: AppSpacing.xs),
+        _buildAverageSelector(
+          selected: selectedAverageWindow,
+          valid: validAverageWindows,
+          effective: averageWindow,
+          onSelected: onAverageSelected,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAverageSelector({
+    required AnalysisAverageWindow selected,
+    required AnalysisAverageWindow effective,
+    required List<AnalysisAverageWindow> valid,
+    required ValueChanged<AnalysisAverageWindow> onSelected,
+  }) {
+    return Row(
+      children: [
+        // Flexible so extreme text scales wrap the caption instead of
+        // overflowing the row.
+        Flexible(child: _buildSelectorRowLabel('Average Over')),
+        const SizedBox(width: AppSpacing.sm),
+        Expanded(
+          child: Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final window in valid)
+                _buildAverageOption(
+                  window: window,
+                  // A stored window the current range cannot show falls back to
+                  // None visually without overwriting the stored preference.
+                  selected:
+                      window ==
+                      (valid.contains(selected) ? selected : effective),
+                  onSelected: onSelected,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAverageOption({
+    required AnalysisAverageWindow window,
+    required bool selected,
+    required ValueChanged<AnalysisAverageWindow> onSelected,
+  }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Average Over ${window.label}',
+      child: KeyedSubtree(
+        key: ValueKey<String>('average-option-${window.name}'),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadii.pill),
+          onTap: () => onSelected(window),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            constraints: const BoxConstraints(minHeight: 48),
+            margin: const EdgeInsets.all(2),
+            padding: EdgeInsets.symmetric(
+              horizontal:
+                  MediaQuery.sizeOf(context).width < AppBreakpoints.compact
+                  ? AppSpacing.sm
+                  : AppSpacing.md,
+              vertical: AppSpacing.xs,
+            ),
+            decoration: BoxDecoration(
+              color: selected ? colorScheme.primary : Colors.transparent,
+              borderRadius: BorderRadius.circular(AppRadii.pill),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  window.label,
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: selected
+                        ? colorScheme.onPrimary
+                        : colorScheme.onSurfaceVariant,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  AnalysisAverageWindow _storedAverageWindow(String? value) {
+    return AnalysisAverageWindow.values.firstWhere(
+      (window) => window.name == value,
+      orElse: () => AnalysisAverageWindow.none,
+    );
+  }
+
+  /// Windows whose period fits inside [range]; "None" always fits.
+  List<AnalysisAverageWindow> _validAverageWindows(DateTimeRange? range) {
+    if (range == null) return const [AnalysisAverageWindow.none];
+    final spanDays = range.end.difference(range.start).inDays + 1;
+    return [
+      for (final window in AnalysisAverageWindow.values)
+        if (window == AnalysisAverageWindow.none ||
+            window.minSpanDays <= spanDays)
+          window,
+    ];
+  }
+
+  /// The window actually rendered: a stored selection the range cannot show
+  /// silently falls back to None; the stored preference is kept untouched.
+  AnalysisAverageWindow _effectiveAverageWindow(
+    AnalysisAverageWindow selected,
+    DateTimeRange? range,
+  ) => _validAverageWindows(range).contains(selected)
+      ? selected
+      : AnalysisAverageWindow.none;
+
+  void _selectAverageWindow(
+    AnalysisAverageWindow window, {
+    required bool forAccount,
+  }) {
+    setState(() {
+      if (forAccount) {
+        _accountAverageWindow = window;
+      } else {
+        _netWorthAverageWindow = window;
+      }
+    });
+    final session = SessionUiPreferences.instance;
+    if (forAccount) {
+      session.accountAverageWindow = window.name;
+    } else {
+      session.netWorthAverageWindow = window.name;
     }
     unawaited(session.persist());
   }
