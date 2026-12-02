@@ -54,7 +54,7 @@ For now:
 - `Accounts.account_type` values are `cash`, `liability`, or `asset`; `uses_manual_valuations=TRUE` is valid only for `asset` or `liability` accounts.
 - `uses_manual_valuations` accepts Google Sheets boolean output (`TRUE`/`FALSE`, including normalized casing) and rejects other values.
 - Valuation dates use the user's local calendar timezone for every account.
-- The valuation form order is account, date, valuation.
+- The valuation form order is account, date, valuation. The date defaults to yesterday, the latest day the daily tables have processed.
 - The valuation is entered in the selected account's currency.
 - Daily valuation batch saves are all-or-nothing; blank, malformed, negative, duplicate, or out-of-range values prevent the entire batch from saving.
 - Manual valuation values are stored with their actual sign in Sheets; liability values are negative and displayed negative without additional sign inversion.
@@ -208,7 +208,7 @@ Existing legacy rows may have blank descriptions or tags while migration is pend
 - Transfers may include source and destination fees. Each fee creates a separate `Financial Fees` expense transaction.
 - Same-currency transfers use one amount field; source fees reduce the transfer amount and destination fees remain separate expenses.
 - Cross-currency transfers keep the entered destination amount; a source fee reduces only the transfer's source amount.
-- Transfer plus fee transactions are written atomically as one batch.
+- Transfer plus fee transactions are written atomically as one batch. The transfer row leads the batch, followed by the source fee and then the destination fee; fee `created_at` timestamps are one and two seconds after the transfer's so same-day ledger order is stable.
 
 ### Monetary arithmetic
 
@@ -493,7 +493,7 @@ expenses - reimbursements
 
 Reimbursements are not a separate headline metric.
 
-The Analysis page presents monthly spending and income category breakdowns with a tag filter. Reimbursements reduce net spending and are not a separate headline metric. Current-month Overview cards and period comparisons remain deferred.
+The Analysis page presents monthly spending and income category breakdowns with a tag filter. The month selector defaults to the current month and also offers an **All Time** option that aggregates the entire transaction history; the selection persists across sessions, and income-allocation progress rows only render for single-month selections. Reimbursements reduce net spending and are not a separate headline metric. Current-month Overview cards and period comparisons remain deferred.
 
 ### Currency conversion — implemented for monthly category analysis
 

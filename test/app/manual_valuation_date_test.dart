@@ -17,32 +17,12 @@ void main() {
     usesManualValuations: true,
   );
 
-  test('default daily valuation date is after the latest entry', () {
-    final usd = const CurrencyDefinition(
-      id: 'USD',
-      symbol: r'$',
-      decimalPlaces: 2,
+  test('default daily valuation date is yesterday', () {
+    final yesterday = DateTime.now().subtract(const Duration(days: 1));
+    expect(
+      defaultManualValuationDate(),
+      DateTime.utc(yesterday.year, yesterday.month, yesterday.day),
     );
-    final data = AppDataSnapshot(
-      accounts: [account],
-      categories: const [],
-      currencies: [usd],
-      tags: const [],
-      transactions: const [],
-      exchangeRates: const [],
-      dailyAccountBalances: const [],
-      dailyNetWorth: const [],
-      dailyManualValuations: [
-        DailyManualValuation(
-          id: 'v',
-          date: DateTime.utc(2026, 1, 15),
-          accountId: account.id,
-          value: Money.zero(usd),
-        ),
-      ],
-    );
-
-    expect(defaultManualValuationDate(data), DateTime.utc(2026, 1, 16));
   });
 
   test('manual valuation IDs use date and account ID', () {

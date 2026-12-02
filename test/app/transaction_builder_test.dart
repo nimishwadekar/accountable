@@ -59,6 +59,27 @@ void main() {
       result.transactions.map((transaction) => transaction.id),
       isNot(contains('already-used-id')),
     );
+
+    // The transfer row leads, followed by the source fee and then the
+    // destination fee, with timestamps one and two seconds after the
+    // transfer so same-day ledger order is stable.
+    expect(result.transactions[0].type, TransactionType.transfer);
+    expect(result.transactions[1].sourceAccountId, 'checking');
+    expect(
+      result.transactions[1].createdAt,
+      transfer.createdAt.add(const Duration(seconds: 1)),
+    );
+    expect(result.transactions[2].sourceAccountId, 'savings');
+    expect(
+      result.transactions[2].createdAt,
+      transfer.createdAt.add(const Duration(seconds: 2)),
+    );
+    expect(
+      result.transactions[2].createdAt.isAfter(
+        result.transactions[1].createdAt,
+      ),
+      isTrue,
+    );
   });
 
   test('cross-currency source fees do not alter the destination amount', () {
@@ -87,6 +108,41 @@ void main() {
     expect(transfer.destinationAmount?.minorUnits, 830000);
     expect(transfer.destinationAmount?.currencyId, 'INR');
     expect(result.transactions, hasLength(2));
+    // A lone fee follows the transfer, one second after it.
+    expect(result.transactions[0].type, TransactionType.transfer);
+    expect(
+      result.transactions[1].createdAt,
+      transfer.createdAt.add(const Duration(seconds: 1)),
+    );
+  });
+
+  test('a destination-only fee follows the transfer one second after', () {
+    final result = buildTransferTransactions(
+      existingIds: const {},
+      date: DateTime.utc(2026, 2, 2),
+      description: 'Wire to India',
+      sourceAccountId: 'checking',
+      sourceAmount: Money.fromMajorUnits(value: '100', currency: usd),
+      destinationAccountId: 'savings-inr',
+      destinationAmount: Money.fromMajorUnits(value: '8300', currency: inr),
+      sourceFee: null,
+      destinationFee: Money.fromMajorUnits(value: '50', currency: inr),
+      sameCurrency: false,
+      categoryId: 'transfer',
+      tagId: 'tag',
+      hasFinancialFeesCategory: true,
+    );
+
+    expect(result.isValid, isTrue);
+    expect(result.transactions, hasLength(2));
+    expect(result.transactions[0].type, TransactionType.transfer);
+    final fee = result.transactions[1];
+    expect(fee.sourceAccountId, 'savings-inr');
+    expect(fee.sourceAmount?.minorUnits, 5000);
+    expect(
+      fee.createdAt,
+      result.transactions[0].createdAt.add(const Duration(seconds: 1)),
+    );
   });
 
   test('rejects missing fee category and fees that consume the source', () {

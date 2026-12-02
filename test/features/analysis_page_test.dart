@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
+import 'package:accountable/app/session_ui_preferences.dart';
 import 'package:accountable/app/theme/app_theme.dart';
 import 'package:accountable/app/pages/app_pages.dart';
 import 'package:accountable/data/data.dart';
@@ -14,10 +15,17 @@ void main() {
   SharedPreferencesAsyncPlatform.instance =
       InMemorySharedPreferencesAsync.empty();
 
+  // Asset I/O cannot complete inside a second widget test's fake-async zone,
+  // so the fixture loads once here and is shared; snapshots are immutable.
+  late final AppDataSnapshot fixtureData;
+  setUpAll(() async {
+    fixtureData = await AssetAppDataRepository().load();
+  });
+
   testWidgets('renders net-worth and account history sections', (tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    final data = await AssetAppDataRepository().load();
+    final data = fixtureData;
     expect(data.accountsById['sbi_nro']!.closingDate, isNotNull);
     final closedAccountFirst = AppDataSnapshot(
       accounts: [
@@ -99,5 +107,39 @@ void main() {
     await tester.tap(find.text('Categories').first);
     await tester.pumpAndSettle();
     expect(find.widgetWithText(OutlinedButton, 'Boston'), findsOneWidget);
+  });
+
+  testWidgets('category analysis offers an All Time option', (tester) async {
+    await SessionUiPreferences.instance.startSession();
+    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final data = fixtureData;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(body: AnalysisPage(data: data)),
+      ),
+    );
+    await tester.pump();
+
+    await tester.ensureVisible(find.text('Categories'));
+    await tester.tap(find.text('Categories'));
+    await tester.pumpAndSettle();
+    expect(find.text('Spending by Category'), findsOneWidget);
+
+    // The fixture history lives in October 2026, so the default current-month
+    // selection shows the empty state.
+    expect(find.textContaining('No categorized values'), findsNWidgets(2));
+
+    await tester.ensureVisible(find.text('Month'));
+    await tester.tap(find.text('Month'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All Time').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('All Time'), findsOneWidget);
+    expect(find.text('Food & Drinks'), findsWidgets);
+    expect(find.textContaining('No categorized values'), findsNothing);
   });
 }

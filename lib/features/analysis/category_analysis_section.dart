@@ -98,8 +98,10 @@ class CategoryAnalysisSection extends StatelessWidget {
               centerTotalSize.height + centerLabelSize.height + AppSpacing.xs <=
                   centerDiameter;
           return result.positiveValues.isEmpty
-              ? const EmptyState(
-                  message: 'No categorized values for this month.',
+              ? EmptyState(
+                  message: month == null
+                      ? 'No categorized values for this period.'
+                      : 'No categorized values for this month.',
                 )
               : Column(
                   children: [

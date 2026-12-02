@@ -69,20 +69,41 @@ TransferBuildResult buildTransferTransactions({
     sourceFee: sourceFee,
   );
   final normalizedDate = DateTime.utc(date.year, date.month, date.day);
-  final generated = <Transaction>[];
+  final createdAt = DateTime.now().toUtc();
   final feeDescription = 'Transfer Fee - ${description.trim()}';
+
+  // The transfer row leads, and fee rows follow it — both in the appended
+  // sheet rows and in the ledger, which sorts same-day rows by createdAt.
+  // Fees are stamped one and two seconds after the transfer so the order
+  // stays stable, with the destination fee after the source fee.
+  final transfer = Transaction(
+    id: generateTransactionId(existingIds),
+    createdAt: createdAt,
+    date: normalizedDate,
+    type: TransactionType.transfer,
+    sourceAmount: transferAmounts.source,
+    sourceAccountId: sourceAccountId,
+    destinationAmount: transferAmounts.destination,
+    destinationAccountId: destinationAccountId,
+    categoryId: categoryId,
+    tagId: tagId,
+    description: description.trim(),
+  );
+  final generated = <Transaction>[transfer];
+  var feeOffsetSeconds = 0;
   for (final entry in [
     (sourceFee, sourceAccountId),
     (destinationFee, destinationAccountId),
   ]) {
     if (entry.$1 == null || entry.$2 == null) continue;
+    feeOffsetSeconds += 1;
     generated.add(
       Transaction(
         id: generateTransactionId({
           ...existingIds,
           ...generated.map((item) => item.id),
         }),
-        createdAt: DateTime.now().toUtc(),
+        createdAt: createdAt.add(Duration(seconds: feeOffsetSeconds)),
         date: normalizedDate,
         type: TransactionType.expense,
         sourceAmount: entry.$1,
@@ -95,25 +116,6 @@ TransferBuildResult buildTransferTransactions({
       ),
     );
   }
-  generated.insert(
-    sourceFee == null ? 0 : 1,
-    Transaction(
-      id: generateTransactionId({
-        ...existingIds,
-        ...generated.map((item) => item.id),
-      }),
-      createdAt: DateTime.now().toUtc(),
-      date: normalizedDate,
-      type: TransactionType.transfer,
-      sourceAmount: transferAmounts.source,
-      sourceAccountId: sourceAccountId,
-      destinationAmount: transferAmounts.destination,
-      destinationAccountId: destinationAccountId,
-      categoryId: categoryId,
-      tagId: tagId,
-      description: description.trim(),
-    ),
-  );
 
   final errors = generated.expand((item) => item.validateForEntry()).toList();
   if (errors.isNotEmpty) {

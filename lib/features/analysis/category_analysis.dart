@@ -63,11 +63,13 @@ class CategoryAnalysisCalculator {
 
   final AppDataSnapshot data;
 
-  CategoryAnalysisResult spending({required DateTime month, String? tagId}) {
+  /// Category totals for [month], or for the entire history when [month] is
+  /// null (the All Time option).
+  CategoryAnalysisResult spending({DateTime? month, String? tagId}) {
     final totals = <String?, int>{};
     final missingRates = <String, MissingExchangeRate>{};
-    for (final transaction in _transactionsInMonth(month)) {
-      if (!_inMonth(transaction.date, month)) continue;
+    for (final transaction in _transactionsInPeriod(month)) {
+      if (month != null && !_inMonth(transaction.date, month)) continue;
       if (transaction.type != TransactionType.expense &&
           transaction.type != TransactionType.reimbursement) {
         continue;
@@ -102,14 +104,14 @@ class CategoryAnalysisCalculator {
     return CategoryAnalysisResult(values: _values(totals));
   }
 
-  CategoryAnalysisResult income({required DateTime month, String? tagId}) {
+  /// Income totals for [month], or for the entire history when [month] is
+  /// null (the All Time option).
+  CategoryAnalysisResult income({DateTime? month, String? tagId}) {
     final totals = <String?, int>{};
     final missingRates = <String, MissingExchangeRate>{};
-    for (final transaction in _transactionsInMonth(month)) {
-      if (transaction.type != TransactionType.income ||
-          !_inMonth(transaction.date, month)) {
-        continue;
-      }
+    for (final transaction in _transactionsInPeriod(month)) {
+      if (transaction.type != TransactionType.income) continue;
+      if (month != null && !_inMonth(transaction.date, month)) continue;
       final selectedAccount = transaction.destinationAccountId;
       if (tagId != null && transaction.tagId != tagId) continue;
       final amount = transaction.destinationAmount;
@@ -134,7 +136,8 @@ class CategoryAnalysisCalculator {
     return CategoryAnalysisResult(values: _values(totals));
   }
 
-  Iterable<Transaction> _transactionsInMonth(DateTime month) {
+  Iterable<Transaction> _transactionsInPeriod(DateTime? month) {
+    if (month == null) return data.transactions;
     return data.transactionsByMonth[DateTime.utc(month.year, month.month)] ??
         const <Transaction>[];
   }

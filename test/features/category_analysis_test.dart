@@ -178,6 +178,85 @@ void main() {
     expect(merged.toString(), 'Missing historical exchange rates.');
   });
 
+  test('a null month spans all time across months', () {
+    const usd = CurrencyDefinition(id: 'USD', symbol: r'$', decimalPlaces: 2);
+    final checking = Account(
+      id: 'checking',
+      name: 'Checking',
+      accountType: 'cash',
+      currencyId: 'USD',
+      openingBalance: Money.zero(usd),
+      openingDate: DateTime.utc(2026, 1, 1),
+      closingDate: null,
+      usesManualValuations: false,
+    );
+    Transaction expense(String id, DateTime date, int minorUnits) =>
+        Transaction(
+          id: id,
+          createdAt: date,
+          date: date,
+          type: TransactionType.expense,
+          sourceAmount: Money(minorUnits: minorUnits, currencyId: 'USD'),
+          sourceAccountId: checking.id,
+          destinationAmount: null,
+          destinationAccountId: null,
+          categoryId: 'food_drink',
+          tagId: null,
+          description: id,
+        );
+    Transaction income(String id, DateTime date, int minorUnits) => Transaction(
+      id: id,
+      createdAt: date,
+      date: date,
+      type: TransactionType.income,
+      sourceAmount: null,
+      sourceAccountId: null,
+      destinationAmount: Money(minorUnits: minorUnits, currencyId: 'USD'),
+      destinationAccountId: checking.id,
+      categoryId: 'salary',
+      tagId: null,
+      description: id,
+    );
+    final data = AppDataSnapshot(
+      accounts: [checking],
+      categories: const [
+        Category(
+          id: 'food_drink',
+          name: 'Food & Drink',
+          allowedTransactionTypes: {TransactionType.expense},
+        ),
+        Category(
+          id: 'salary',
+          name: 'Salary',
+          allowedTransactionTypes: {TransactionType.income},
+        ),
+      ],
+      currencies: const [usd],
+      tags: const [Tag(id: 'payroll', name: 'Payroll')],
+      transactions: [
+        expense('september-food', DateTime.utc(2026, 9, 15), 4000),
+        expense('october-food', DateTime.utc(2026, 10, 5), 2000),
+        income('september-pay', DateTime.utc(2026, 9, 30), 50000),
+        income('october-pay', DateTime.utc(2026, 10, 30), 60000),
+      ],
+      exchangeRates: const [],
+      dailyAccountBalances: const [],
+      dailyNetWorth: const [],
+      dailyManualValuations: const [],
+    );
+    final calculator = CategoryAnalysisCalculator(data);
+
+    final octoberSpending = calculator.spending(month: DateTime.utc(2026, 10));
+    final allTimeSpending = calculator.spending(month: null);
+    final octoberIncome = calculator.income(month: DateTime.utc(2026, 10));
+    final allTimeIncome = calculator.income(month: null);
+
+    expect(octoberSpending.values.single.amountUsdMinorUnits, 2000);
+    expect(allTimeSpending.values.single.amountUsdMinorUnits, 6000);
+    expect(octoberIncome.values.single.amountUsdMinorUnits, 60000);
+    expect(allTimeIncome.values.single.amountUsdMinorUnits, 110000);
+  });
+
   test(
     'missing historical FX is reported instead of counted as zero',
     () async {

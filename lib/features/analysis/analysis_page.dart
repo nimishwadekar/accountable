@@ -28,6 +28,26 @@ enum AccountChartUnit { native, usd }
 
 enum _AnalysisView { trends, categories }
 
+/// Session-storage value for the All Time category-analysis option.
+const allTimeAnalysisMonthKey = 'all-time';
+
+/// A category-analysis period: a calendar month, or all time (null month).
+@immutable
+class _CategoryPeriod {
+  const _CategoryPeriod.allTime() : month = null;
+
+  const _CategoryPeriod(this.month);
+
+  final DateTime? month;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CategoryPeriod && other.month == month;
+
+  @override
+  int get hashCode => Object.hash(_CategoryPeriod, month);
+}
+
 class AnalysisPage extends StatefulWidget {
   const AnalysisPage({
     super.key,
@@ -56,7 +76,9 @@ class _AnalysisPageState extends State<AnalysisPage> {
   String? _selectedAccountId;
   AccountChartUnit _accountChartUnit = AccountChartUnit.native;
   late CategoryAnalysisCalculator _categoryCalculator;
-  late DateTime _categoryMonth;
+
+  /// The category-analysis month, or null for the All Time option.
+  late DateTime? _categoryMonth;
   String? _categoryTagId;
   _AnalysisView _selectedView = _AnalysisView.trends;
   bool _rebuildingDailyTables = false;
@@ -70,9 +92,10 @@ class _AnalysisPageState extends State<AnalysisPage> {
     _categoryCalculator = CategoryAnalysisCalculator(widget.data);
     final months = _availableAnalysisMonths;
     final session = SessionUiPreferences.instance;
-    _categoryMonth =
-        _storedMonth(months, session.analysisMonth) ??
-        (months.isEmpty ? DateTime.now() : months.last);
+    _categoryMonth = session.analysisMonth == allTimeAnalysisMonthKey
+        ? null
+        : _storedMonth(months, session.analysisMonth) ??
+              (months.isEmpty ? DateTime.now() : months.last);
     _netWorthRangePreset = _storedPreset(session.netWorthRangePreset);
     _netWorthRange = _rangeForPreset(_netWorthRangePreset);
     _accountRangePreset = _storedPreset(session.accountRangePreset);
@@ -112,8 +135,10 @@ class _AnalysisPageState extends State<AnalysisPage> {
     CategoryAnalysisResult? income;
     MissingExchangeRateException? missingRates;
     try {
+      final monthKey =
+          _categoryMonth?.toIso8601String() ?? allTimeAnalysisMonthKey;
       spending = _cached(
-        'spending:${_categoryMonth.toIso8601String()}:${_categoryTagId ?? ''}',
+        'spending:$monthKey:${_categoryTagId ?? ''}',
         () => _categoryCalculator.spending(
           month: _categoryMonth,
           tagId: _categoryTagId,
@@ -123,8 +148,10 @@ class _AnalysisPageState extends State<AnalysisPage> {
       missingRates = error;
     }
     try {
+      final monthKey =
+          _categoryMonth?.toIso8601String() ?? allTimeAnalysisMonthKey;
       income = _cached(
-        'income:${_categoryMonth.toIso8601String()}:${_categoryTagId ?? ''}',
+        'income:$monthKey:${_categoryTagId ?? ''}',
         () => _categoryCalculator.income(
           month: _categoryMonth,
           tagId: _categoryTagId,
@@ -737,24 +764,29 @@ class _AnalysisPageState extends State<AnalysisPage> {
             final width = ((constraints.maxWidth - AppSpacing.sm) / 2)
                 .clamp(0.0, 240.0)
                 .toDouble();
-            final monthDropdown = DropdownButtonFormField<DateTime>(
+            final monthDropdown = DropdownButtonFormField<_CategoryPeriod>(
               isExpanded: true,
-              initialValue: months.contains(_categoryMonth)
-                  ? _categoryMonth
-                  : null,
+              initialValue: _categoryMonth == null
+                  ? const _CategoryPeriod.allTime()
+                  : _CategoryPeriod(_categoryMonth!),
               decoration: const InputDecoration(labelText: 'Month'),
               items: [
+                const DropdownMenuItem(
+                  value: _CategoryPeriod.allTime(),
+                  child: Text('All Time'),
+                ),
                 for (final month in months)
                   DropdownMenuItem(
-                    value: month,
+                    value: _CategoryPeriod(month),
                     child: Text(_formatMonth(month)),
                   ),
               ],
               onChanged: (value) {
                 if (value != null) {
-                  setState(() => _categoryMonth = value);
+                  setState(() => _categoryMonth = value.month);
                   final session = SessionUiPreferences.instance;
-                  session.analysisMonth = value.toIso8601String();
+                  session.analysisMonth =
+                      value.month?.toIso8601String() ?? allTimeAnalysisMonthKey;
                   unawaited(session.persist());
                 }
               },

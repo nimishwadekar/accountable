@@ -16,19 +16,11 @@ String _displayAccountType(Account account) {
   return account.accountTypeKind.displayName;
 }
 
-DateTime defaultManualValuationDate(AppDataSnapshot data) {
-  DateTime? latest;
-  for (final valuation in data.dailyManualValuations) {
-    if (latest == null || valuation.date.isAfter(latest)) {
-      latest = valuation.date;
-    }
-  }
-  final latestDate = latest ?? DateTime.now();
-  return DateTime.utc(
-    latestDate.year,
-    latestDate.month,
-    latestDate.day,
-  ).add(const Duration(days: 1));
+/// The daily tables are processed through yesterday, so a valuation dated
+/// yesterday integrates into net worth immediately; that is the default.
+DateTime defaultManualValuationDate() {
+  final yesterday = DateTime.now().subtract(const Duration(days: 1));
+  return DateTime.utc(yesterday.year, yesterday.month, yesterday.day);
 }
 
 List<Account> eligibleManualValuationAccounts(
@@ -230,7 +222,7 @@ class _DailyValuationsForm extends StatefulWidget {
 
 class _DailyValuationsFormState extends State<_DailyValuationsForm> {
   final _formKey = GlobalKey<FormState>();
-  late DateTime _date = defaultManualValuationDate(widget.data);
+  late DateTime _date = defaultManualValuationDate();
   final Map<String, TextEditingController> _controllers = {};
   String? _formError;
 
