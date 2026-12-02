@@ -661,6 +661,7 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       _logTiming('app startup finished');
     } on SheetsAuthorizationRequiredException {
       if (!_isCurrentConnection(generation)) return;
+      _logTiming('Sheets authorization requires consent');
       setState(() => _state = _GateState.awaitingSheetsConsent);
     } on SpreadsheetAccessDeniedException {
       // The per-file grant for the configured spreadsheet is missing (or
@@ -689,6 +690,7 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       });
     } catch (error) {
       if (!_isCurrentConnection(generation)) return;
+      _logTiming('connection failed: $error');
       if (_pendingOnlineRepository != null) {
         _outboxError = error.toString();
       }

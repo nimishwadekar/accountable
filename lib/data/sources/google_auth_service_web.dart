@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
+import 'package:flutter/foundation.dart';
 import 'package:google_identity_services_web/google_identity_services_web.dart'
     as gis_loader;
 import 'package:google_identity_services_web/id.dart' as gis;
@@ -140,9 +141,13 @@ class GoogleAuthService {
       return null;
     }
     final session = await sessionStore.read();
-    if (session == null) return null;
+    if (session == null) {
+      _debugLog('no persisted auth session');
+      return null;
+    }
     if (session.email.toLowerCase() != config.allowedEmail.toLowerCase()) {
       // The configuration no longer allows the remembered account.
+      _debugLog('persisted session email is not the allowed account');
       await sessionStore.clear();
       return null;
     }
@@ -160,11 +165,18 @@ class GoogleAuthService {
       _sheetsAccessToken = token;
       await _persistSession();
       return account;
-    } catch (_) {
+    } catch (error) {
       // The Google session is gone or consent was revoked. Keep the stored
       // email so a later launch can try renewing again after a normal
       // sign-in.
+      _debugLog('silent renewal of the persisted session failed: $error');
       return null;
+    }
+  }
+
+  void _debugLog(String message) {
+    if (kDebugMode) {
+      debugPrint('[Accountable auth] $message');
     }
   }
 
