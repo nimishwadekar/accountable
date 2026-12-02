@@ -25,7 +25,12 @@ Future<({String id, String name})?> openSpreadsheetPicker({
   if (title != null && title.isNotEmpty) {
     options.setProperty('title'.toJS, title.toJS);
   }
-  final result = await _openSpreadsheetPicker(options).toDart;
+  final result = await _openSpreadsheetPicker(options).toDart.timeout(
+    // A picker dialog that failed to render never calls back; treat that
+    // as a cancellation after a generous window instead of hanging forever.
+    const Duration(minutes: 5),
+    onTimeout: () => null,
+  );
   if (result == null || result.isUndefinedOrNull) return null;
   final selection = result as JSObject;
   final id = selection.getProperty<JSString?>('id'.toJS)?.toDart;

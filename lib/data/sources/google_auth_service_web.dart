@@ -126,11 +126,11 @@ class GoogleAuthService {
   /// Restores the previous sign-in from the persisted auth session.
   ///
   /// A still-valid access token is reused directly — no Google round trips
-  /// at all — and an expired one is renewed with a strictly silent token
-  /// request (`prompt: 'none'`, no UI) pinned to the remembered account.
-  /// Returns the signed-in account, or null when the session cannot be
-  /// restored without interaction; the caller then falls back to the
-  /// One Tap flow.
+  /// at all — and an expired one is renewed with a silent token request
+  /// (no UI when the user has already consented) pinned to the remembered
+  /// account. Returns the signed-in account, or null when the session
+  /// cannot be restored without interaction; the caller then falls back to
+  /// the One Tap flow.
   Future<AccountableGoogleAccount?> restorePersistedSession() async {
     // The origin allowlist normally lives in initialize(); the fast path
     // never calls it, so enforce it here too. An unauthorized origin has
@@ -205,7 +205,18 @@ class GoogleAuthService {
       _sheetsAccessToken = null;
       _sheetsTokenExpiresAt = null;
     }
-    if (!forceRefresh && _sheetsAccessToken != null) return _sheetsAccessToken!;
+    if (!forceRefresh && _sheetsAccessToken != null) {
+      // Never hand out a token that is at or past its validity margin: the
+      // Sheets API would 401 and — worse — Google's file picker would open
+      // its own sign-in flow with it.
+      final expiresAt = _sheetsTokenExpiresAt;
+      final usable =
+          expiresAt == null ||
+          expiresAt.isAfter(
+            DateTime.now().add(AuthSession.tokenValidityMargin),
+          );
+      if (usable) return _sheetsAccessToken!;
+    }
     if (forceRefresh) {
       // The token was rejected (HTTP 401); do not keep returning it.
       _sheetsAccessToken = null;
@@ -282,16 +293,29 @@ class GoogleAuthService {
     _tokenClient!.requestAccessToken(
       oauth2.OverridableTokenClientConfig(
         scope: [config.sheetsScope],
-        // Interactive requests force the consent screen; non-interactive
-        // requests must never show UI — they fail instead, so startup can
-        // distinguish "needs interaction" from "silently authorized".
-        prompt: interactive ? 'consent' : 'none',
+        // Interactive requests force the consent screen. Non-interactive
+        // requests use the empty prompt: no UI is shown when the user has
+        // already consented (the value this app ran in production with);
+        // otherwise the request fails so startup can offer consent.
+        prompt: interactive ? 'consent' : '',
         login_hint: account.email,
       ),
+    );
+    // GIS can fail to invoke either callback in some browser states
+    // (blocked popups, FedCM mediation limits); never let that wedge
+    // startup forever — time out into the "needs interaction" path.
+    final timeout = Timer(
+      interactive ? const Duration(minutes: 5) : const Duration(seconds: 20),
+      () {
+        if (!pending.isCompleted) {
+          pending.completeError(const SheetsAuthorizationRequiredException());
+        }
+      },
     );
     try {
       return await pending.future;
     } finally {
+      timeout.cancel();
       if (identical(_pendingToken, pending)) {
         _pendingToken = null;
         _pendingTokenEmail = null;

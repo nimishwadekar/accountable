@@ -73,6 +73,7 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
   bool _connectionInProgress = false;
   bool _onlineTransitionRequested = false;
   bool _transactionFormActive = false;
+  bool _connectAttemptedAfterPick = false;
   int _connectionGeneration = 0;
   final Stopwatch _startupStopwatch = Stopwatch()..start();
 
@@ -328,6 +329,7 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       }
       _logTiming('spreadsheet connected; retrying data load');
       setState(() => _error = null);
+      _connectAttemptedAfterPick = true;
       await _finishSignIn(account);
     } on SheetsAuthorizationRequiredException {
       if (!mounted) return;
@@ -598,6 +600,7 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       await repository.load();
       if (!_isCurrentConnection(generation)) return;
       _logTiming('initial Sheets snapshot loaded');
+      _connectAttemptedAfterPick = false;
       if (widget.config.debugStartupScenario ==
           StartupScenario.dataLoadFailure) {
         throw const DataLoadException(
@@ -666,7 +669,17 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       _logTiming('spreadsheet access denied; awaiting file connection');
       setState(() {
         _state = _GateState.awaitingFileGrant;
-        _error = null;
+        // A denial right after a successful, matching pick means Google
+        // did not record the grant — surface the likely causes instead of
+        // silently offering the picker again.
+        _error = _connectAttemptedAfterPick
+            ? 'Google did not record access to the selected spreadsheet. '
+                  'Check that the Google Picker API is enabled for the '
+                  'Cloud project, that the client ID in assets/config.json '
+                  'belongs to that project, and that the app is not '
+                  'revoked in your Google Account settings — then choose '
+                  'the spreadsheet again.'
+            : null;
       });
     } on DataValidationFailure catch (failure) {
       if (!_isCurrentConnection(generation)) return;
@@ -684,8 +697,11 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
         _error = error.toString();
       });
     } finally {
+      // Always release the connection guard, even when the connection
+      // generation moved on: a wedged guard would silently swallow every
+      // later sign-in event (the button would appear to do nothing).
+      _connectionInProgress = false;
       if (generation == _connectionGeneration) {
-        _connectionInProgress = false;
         _resumeRequestedOnlineTransition();
       }
     }

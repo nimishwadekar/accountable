@@ -522,7 +522,7 @@ OAuth configuration, account gating, the Sheets-backed runtime repository, and d
 
 ### Authentication refinement — implemented
 
-- Restore the previous sign-in from a persisted auth session before any prompt: a still-valid Sheets access token is reused with no Google round trips at all, and an expired one is renewed through a single strictly silent token request (`prompt: 'none'`, no UI) pinned to the remembered account.
+- Restore the previous sign-in from a persisted auth session before any prompt: a still-valid Sheets access token is reused with no Google round trips at all, and an expired one is renewed through a single silent token request (no UI once the user has consented) pinned to the remembered account. Token requests that Google never answers are timed out — 20 seconds for silent requests, 5 minutes for interactive consent — so a wedged request can never freeze startup or leave sign-in events silently swallowed.
 - Wait up to 5 seconds for silent browser-session restoration (One Tap) before showing interactive sign-in; One Tap only runs when there is no persisted session to restore or its silent renewal failed.
 - Attempt Sheets-scope authorization silently after account restoration; non-interactive token requests never show UI — they fail so startup can distinguish "needs interaction" from "silently authorized".
 - Preload the Google Identity Services script in the host page alongside the Flutter engine so the sign-in SDK is ready before the app boots; the app polls for the SDK's globals and injects the script itself if the preload never lands.

@@ -37,8 +37,9 @@ class SheetsAuthorizationDelegate {
     _tokenClient!.requestAccessToken(
       oauth2.OverridableTokenClientConfig(
         scope: [config.sheetsScope],
-        // Non-interactive requests must never show UI — they fail instead.
-        prompt: interactive ? 'consent' : 'none',
+        // The empty prompt shows no UI when the user has already consented
+        // and fails otherwise.
+        prompt: interactive ? 'consent' : '',
         login_hint: account.email,
       ),
     );
