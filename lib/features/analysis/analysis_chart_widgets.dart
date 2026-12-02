@@ -919,37 +919,54 @@ class _LineChartWidgetState extends State<LineChartWidget> {
                       ),
                     ),
                   if (selectedX != null)
-                    Positioned(
-                      left: plotX(selectedX),
-                      bottom: 14,
-                      child: FractionalTranslation(
-                        translation: const Offset(-0.5, 0),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.surface,
-                            border: Border.all(color: AppColors.border),
-                            borderRadius: BorderRadius.circular(
-                              AppRadii.control,
+                    ...() {
+                      final label = averageActive
+                          ? _formatTileRangeLabel(
+                              displayStat!,
+                              widget.averageWindow,
+                            )
+                          : _formatTooltipDate(displayPoint.date);
+                      final style =
+                          Theme.of(context).textTheme.labelMedium ??
+                          const TextStyle();
+                      // Measure the chip so it can be kept inside the plot:
+                      // centered on the selection, then slid left at the
+                      // right edge (and right at the left edge) so it never
+                      // overflows the graph.
+                      final painter = TextPainter(
+                        text: TextSpan(text: label, style: style),
+                        textDirection: Directionality.of(context),
+                        textScaler: MediaQuery.textScalerOf(context),
+                        maxLines: 1,
+                      )..layout();
+                      final chipWidth = painter.width + 2 * AppSpacing.sm + 2;
+                      var chipLeft = plotX(selectedX) - chipWidth / 2;
+                      final rightmostLeft = constraints.maxWidth - chipWidth;
+                      if (chipLeft > rightmostLeft) chipLeft = rightmostLeft;
+                      if (chipLeft < axisLabelWidth) chipLeft = axisLabelWidth;
+                      return [
+                        Positioned(
+                          left: chipLeft,
+                          bottom: 14,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).colorScheme.surface,
+                              border: Border.all(color: AppColors.border),
+                              borderRadius: BorderRadius.circular(
+                                AppRadii.control,
+                              ),
                             ),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.sm,
-                              vertical: AppSpacing.xs,
-                            ),
-                            child: Text(
-                              averageActive
-                                  ? _formatTileRangeLabel(
-                                      displayStat!,
-                                      widget.averageWindow,
-                                    )
-                                  : _formatTooltipDate(displayPoint.date),
-                              style: Theme.of(context).textTheme.labelMedium,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.sm,
+                                vertical: AppSpacing.xs,
+                              ),
+                              child: Text(label, style: style),
                             ),
                           ),
                         ),
-                      ),
-                    ),
+                      ];
+                    }(),
                 ],
               ),
             ),

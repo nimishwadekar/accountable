@@ -142,6 +142,22 @@ void main() {
     expect(find.textContaining('126.00'), findsOneWidget);
     // The raw day value no longer leads the overlay.
     expect(find.textContaining('Balance:'), findsNothing);
+    // The chip slides left at the right edge so it never overflows the
+    // graph, even though the selection sits on the last tile.
+    expect(
+      tester.getRect(find.text('26 Oct-1 Nov 2026')).right,
+      lessThanOrEqualTo(chartRect.right + 0.5),
+    );
+
+    // Scrub to the left edge: the first tile selects and its chip slides
+    // right instead of overflowing the left side.
+    await gesture.moveTo(Offset(chartRect.left + 2, chartRect.center.dy));
+    await tester.pump();
+    expect(find.text('5-11 Oct 2026'), findsOneWidget);
+    expect(
+      tester.getRect(find.text('5-11 Oct 2026')).left,
+      greaterThanOrEqualTo(chartRect.left - 0.5),
+    );
 
     await gesture.up();
     await tester.pump();

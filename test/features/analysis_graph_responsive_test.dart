@@ -103,6 +103,11 @@ void main() {
     await tester.pump();
     expect(tester.widget<LineChart>(chart).data.maxY, initialMaxY);
     expect(find.text('4 Oct 2026'), findsOneWidget);
+    // The date chip slides left so it stays inside the graph.
+    expect(
+      tester.getRect(find.text('4 Oct 2026')).right,
+      lessThanOrEqualTo(chartRect.right + 0.5),
+    );
 
     await gesture.moveTo(
       Offset(chartRect.left + chartRect.width * 0.1, chartRect.center.dy),
