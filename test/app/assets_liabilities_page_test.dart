@@ -115,4 +115,73 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('the valuation form explains a fully valued default date', (
+    tester,
+  ) async {
+    const size = Size(900, 900);
+    await tester.binding.setSurfaceSize(size);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final usd = const CurrencyDefinition(
+      id: 'USD',
+      symbol: r'$',
+      decimalPlaces: 2,
+    );
+    Account valuationAccount(String id) => Account(
+      id: id,
+      name: id == 'brokerage' ? 'Brokerage' : 'Property',
+      accountType: 'asset',
+      currencyId: 'USD',
+      openingBalance: Money.zero(usd),
+      // Opened long before any run date, so the yesterday default always
+      // falls inside the account's lifetime.
+      openingDate: DateTime.utc(2000, 1, 1),
+      closingDate: null,
+      usesManualValuations: true,
+    );
+    final defaultDate = defaultManualValuationDate();
+    final data = AppDataSnapshot(
+      accounts: [valuationAccount('brokerage'), valuationAccount('property')],
+      categories: const [],
+      currencies: [usd],
+      tags: const [],
+      transactions: const [],
+      exchangeRates: const [],
+      dailyAccountBalances: const [],
+      dailyNetWorth: const [],
+      dailyManualValuations: [
+        for (final id in ['brokerage', 'property'])
+          DailyManualValuation(
+            id: manualValuationId(defaultDate, id),
+            date: defaultDate,
+            accountId: id,
+            value: Money.zero(usd),
+          ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: MediaQuery(
+          data: const MediaQueryData(size: size),
+          child: Scaffold(
+            body: AccountsPage(data: data, onValuationsAdded: (_) async {}),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Add valuation'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add Daily Valuations'), findsOneWidget);
+    expect(
+      find.textContaining('Every open valuation account already has a value'),
+      findsOneWidget,
+    );
+    expect(find.text('Save entered valuations'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

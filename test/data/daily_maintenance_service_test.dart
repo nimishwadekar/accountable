@@ -209,6 +209,76 @@ void main() {
   );
 
   test(
+    'rejects a currency the provider never quotes, naming it and the date',
+    () async {
+      final source = await AssetAppDataRepository().load();
+      final client = _FakeSheetsClient({});
+      final service = DailyMaintenanceService(
+        client: client,
+        data: _copySnapshot(source, exchangeRates: const []),
+        httpClient: MockClient(
+          // The fixture holds INR accounts, but the provider's response omits
+          // the currency entirely instead of quoting zero or failing.
+          (_) async => http.Response(
+            jsonEncode({
+              'rates': {'EUR': 0.9},
+            }),
+            200,
+          ),
+        ),
+      );
+
+      await expectLater(
+        service.rebuild(yesterday: DateTime.utc(2026, 10, 12)),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            allOf(
+              contains('Frankfurter has no INR quote for'),
+              matches(RegExp(r'for \d{4}-\d{2}-\d{2}\.')),
+              contains('remove INR from the sheet'),
+            ),
+          ),
+        ),
+      );
+      expect(client.replacedRanges, isEmpty);
+    },
+  );
+
+  test(
+    'rejects a malformed provider FX quote instead of crashing on parse',
+    () async {
+      final source = await AssetAppDataRepository().load();
+      final client = _FakeSheetsClient({});
+      final service = DailyMaintenanceService(
+        client: client,
+        data: _copySnapshot(source, exchangeRates: const []),
+        httpClient: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'rates': {'INR': null},
+            }),
+            200,
+          ),
+        ),
+      );
+
+      await expectLater(
+        service.rebuild(yesterday: DateTime.utc(2026, 10, 12)),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('Frankfurter has no INR quote'),
+          ),
+        ),
+      );
+      expect(client.replacedRanges, isEmpty);
+    },
+  );
+
+  test(
     'fails closed when historical FX remains unavailable through fallback',
     () async {
       final source = await AssetAppDataRepository().load();

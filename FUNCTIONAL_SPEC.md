@@ -57,10 +57,12 @@ For now:
 - The valuation form order is account, date, valuation. The date defaults to yesterday, the latest day the daily tables have processed.
 - The valuation is entered in the selected account's currency.
 - Daily valuation batch saves are all-or-nothing; blank, malformed, negative, duplicate, or out-of-range values prevent the entire batch from saving.
+- Saving valuations appends the rows and adopts them locally; the follow-up net-worth rebuild rewrites `DailyNetWorth` from the earliest valuation date and is adopted the same way, so a valuation save re-reads no full tables.
 - Manual valuation values are stored with their actual sign in Sheets; liability values are negative and displayed negative without additional sign inversion.
 - Duplicate account/date valuation entries are prevented.
 - Dates before an account's opening date and after its closing date are disabled.
 - Existing account/date valuation dates are disabled.
+- When no account is eligible for the selected date, the valuation form explains why — no accounts use manual valuations, no valuation account was open on the date, or every open one already has a value — instead of showing an unexplained empty list.
 - If account selection changes and the selected date becomes invalid or duplicated, the date is cleared.
 - If a valuation is missing on a date, analysis carries forward the latest prior valuation; an explicit stale indicator remains future work.
 - `DailyAccountBalances` remains limited to open `cash` accounts.
@@ -113,6 +115,8 @@ achievement start date.
 `source_rate_date` records the actual Frankfurter date used when the requested sequential rate date fell on a weekend or holiday. Legacy local data without this column is read compatibly by treating `rate_date` as the source date. Google Sheets serial-number dates are normalized to calendar dates before freshness checks and parsing.
 
 Rebuilds request the provider quotes for the entire history span with Frankfurter's time-range endpoint in a single call. Days the range response does not cover — non-business days are simply absent from it — fall back to the sequential per-date requests.
+
+A currency the provider does not quote — a missing, null, or malformed quote — fails the maintenance pass with an error naming the currency and the query date instead of writing invalid history. Zero quotes are rejected the same way. Every row in the `Currencies` sheet must therefore be a currency Frankfurter supports.
 
 For the template browser, add `is_favorite` as column N of the `TransactionTemplates` sheet, after `updated_at`. Set existing rows to `FALSE`; new favorites use `TRUE`. The app reads legacy A:M template rows as non-favorites during migration.
 
@@ -458,7 +462,7 @@ The global analysis and daily-table start date is the earliest `Transactions.dat
 - An account is open when `opening_date <= date` and either `closing_date` is empty or `date <= closing_date`.
 - Write the first value for each currency/account/net-worth series, then write a row only when its value differs from that series' latest prior value. Exchange rates compare `rate_to_usd`; account rows compare native `balance`; net-worth rows compare USD `amount`.
 - Rebuilds apply the same change-point rule and replace stale rows for closed accounts or unused currencies. The processed-through checkpoint is updated only after all three tables are successfully written.
-- Catch-up and reconciliation refuse to run when history lacks a required baseline (empty or late net worth, a missing initial exchange rate, or a missing initial account balance) and report which one is missing. During startup this surfaces a dialog offering the explicit rebuild; confirming it rebuilds the daily tables and resumes loading the refreshed snapshot.
+- Catch-up and reconciliation refuse to run when history lacks a required baseline (empty or late net worth, a missing initial exchange rate, or a missing initial account balance) and report which one is missing. During startup and manual refresh this surfaces a dialog offering the explicit rebuild; confirming it rebuilds the daily tables and resumes loading the refreshed snapshot.
 
 ### Missing daily data
 

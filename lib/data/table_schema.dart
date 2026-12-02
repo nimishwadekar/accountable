@@ -29,6 +29,39 @@ class RuntimeTableSchema {
 
   String get assetPath => 'test_sheets/$name.csv';
   int get columnCount => headers.length;
+
+  /// An A1 range covering [header]'s column for data rows [firstRow] through
+  /// [lastRow], e.g. `Transactions!A2:A9`. Deriving the column letter from
+  /// the header order keeps cell-addressed writes correct when the schema
+  /// gains or reorders columns.
+  String columnRange(
+    String header, {
+    required int firstRow,
+    required int lastRow,
+  }) {
+    final index = headers.indexOf(header);
+    if (index < 0) {
+      throw ArgumentError.value(header, 'header', '$name has no such column.');
+    }
+    final sheet = range.split('!').first;
+    final letter = columnLetterForIndex(index);
+    return '$sheet!$letter$firstRow:$letter$lastRow';
+  }
+
+  /// Converts a zero-based column index to its spreadsheet column letter
+  /// (`0` → `A`, `25` → `Z`, `26` → `AA`).
+  static String columnLetterForIndex(int index) {
+    if (index < 0) {
+      throw ArgumentError.value(index, 'index', 'Must be non-negative.');
+    }
+    var value = index;
+    var letter = '';
+    do {
+      letter = String.fromCharCode(65 + value % 26) + letter;
+      value = value ~/ 26 - 1;
+    } while (value >= 0);
+    return letter;
+  }
 }
 
 abstract final class RuntimeTableSchemas {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/data.dart';
+import 'daily_history_rebuild_dialog.dart';
 import 'pages/app_pages.dart';
 import 'pages/assets_liabilities_page.dart';
 import 'pages/transactions_page.dart';
@@ -660,17 +661,43 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _reloadData() async {
     final reconcile = widget.onReconcileDailyTables;
+    if (reconcile == null) {
+      final future = _observeMilestoneState(widget.dataRepository.reload());
+      setState(() {
+        _snapshotFuture = future;
+      });
+      await future;
+      return;
+    }
     // User-initiated refresh: download fresh data first, then run the cheap
-    // maintenance pass over it instead of a full-history recompute.
-    final future = _observeMilestoneState(
-      reconcile == null
-          ? widget.dataRepository.reload()
-          : reconcile(forceReload: true),
-    );
+    // maintenance pass over it instead of a full-history recompute. A
+    // rebuild-required failure keeps the current data and offers the same
+    // rebuild dialog startup shows instead of an error page.
+    final future = _observeMilestoneState(_reconcileForRefresh(reconcile));
     setState(() {
       _snapshotFuture = future;
     });
     await future;
+  }
+
+  Future<AppDataSnapshot> _reconcileForRefresh(
+    Future<AppDataSnapshot> Function({bool forceReload, bool repairHistory})
+    reconcile,
+  ) async {
+    try {
+      return await reconcile(forceReload: true);
+    } on DailyHistoryRebuildRequiredException catch (error) {
+      if (!mounted) return widget.dataRepository.load();
+      // The refresh cannot repair history itself. Offer the rebuild dialog;
+      // whether the user rebuilds or closes it, the repository cache already
+      // holds the fresh download the reconcile pass made before failing.
+      await showDailyHistoryRebuildDialog(
+        context: context,
+        message: error.toString(),
+        onRebuild: _rebuildAndReloadDailyTables,
+      );
+      return widget.dataRepository.load();
+    }
   }
 
   Future<void> _rebuildAndReloadDailyTables() async {

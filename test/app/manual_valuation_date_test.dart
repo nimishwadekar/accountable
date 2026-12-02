@@ -133,4 +133,90 @@ void main() {
       isFalse,
     );
   });
+
+  test('the empty state explains why no account is eligible', () {
+    final usd = const CurrencyDefinition(
+      id: 'USD',
+      symbol: r'$',
+      decimalPlaces: 2,
+    );
+    Account valuationAccount({required String id, DateTime? closingDate}) =>
+        Account(
+          id: id,
+          name: id,
+          accountType: 'asset',
+          currencyId: 'USD',
+          openingBalance: Money.zero(usd),
+          openingDate: DateTime.utc(2026, 1, 1),
+          closingDate: closingDate,
+          usesManualValuations: true,
+        );
+    AppDataSnapshot snapshotFor(
+      List<Account> accounts, [
+      List<DailyManualValuation> valuations = const [],
+    ]) => AppDataSnapshot(
+      accounts: accounts,
+      categories: const [],
+      currencies: [usd],
+      tags: const [],
+      transactions: const [],
+      exchangeRates: const [],
+      dailyAccountBalances: const [],
+      dailyNetWorth: const [],
+      dailyManualValuations: valuations,
+    );
+
+    // No valuation accounts at all: the only visible account is a ledger
+    // account.
+    expect(
+      manualValuationEmptyStateMessage(
+        snapshotFor([
+          Account(
+            id: 'checking',
+            name: 'Checking',
+            accountType: 'cash',
+            currencyId: 'USD',
+            openingBalance: Money.zero(usd),
+            openingDate: DateTime.utc(2026, 1, 1),
+            closingDate: null,
+            usesManualValuations: false,
+          ),
+        ]),
+        DateTime.utc(2026, 1, 15),
+      ),
+      'No accounts use manual valuations.',
+    );
+    // Valuation accounts exist, but none was open on the date.
+    expect(
+      manualValuationEmptyStateMessage(
+        snapshotFor([valuationAccount(id: 'a'), valuationAccount(id: 'b')]),
+        DateTime.utc(2025, 6, 1),
+      ),
+      'No valuation account was open on 2025-06-01.',
+    );
+    // Accounts were open, but every one already has a value on the date.
+    expect(
+      manualValuationEmptyStateMessage(
+        snapshotFor(
+          [valuationAccount(id: 'a'), valuationAccount(id: 'b')],
+          [
+            DailyManualValuation(
+              id: 'v1',
+              date: DateTime.utc(2026, 1, 15),
+              accountId: 'a',
+              value: Money.zero(usd),
+            ),
+            DailyManualValuation(
+              id: 'v2',
+              date: DateTime.utc(2026, 1, 15),
+              accountId: 'b',
+              value: Money.zero(usd),
+            ),
+          ],
+        ),
+        DateTime.utc(2026, 1, 15),
+      ),
+      'Every open valuation account already has a value on 2026-01-15.',
+    );
+  });
 }

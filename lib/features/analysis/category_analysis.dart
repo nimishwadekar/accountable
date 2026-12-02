@@ -69,7 +69,6 @@ class CategoryAnalysisCalculator {
     final totals = <String?, int>{};
     final missingRates = <String, MissingExchangeRate>{};
     for (final transaction in _transactionsInPeriod(month)) {
-      if (month != null && !_inMonth(transaction.date, month)) continue;
       if (transaction.type != TransactionType.expense &&
           transaction.type != TransactionType.reimbursement) {
         continue;
@@ -111,7 +110,6 @@ class CategoryAnalysisCalculator {
     final missingRates = <String, MissingExchangeRate>{};
     for (final transaction in _transactionsInPeriod(month)) {
       if (transaction.type != TransactionType.income) continue;
-      if (month != null && !_inMonth(transaction.date, month)) continue;
       final selectedAccount = transaction.destinationAccountId;
       if (tagId != null && transaction.tagId != tagId) continue;
       final amount = transaction.destinationAmount;
@@ -190,9 +188,6 @@ class CategoryAnalysisCalculator {
           ),
     ]..sort((a, b) => b.amountUsdMinorUnits.compareTo(a.amountUsdMinorUnits));
   }
-
-  static bool _inMonth(DateTime date, DateTime month) =>
-      date.year == month.year && date.month == month.month;
 
   static DateTime _dateOnly(DateTime value) =>
       DateTime.utc(value.year, value.month, value.day);

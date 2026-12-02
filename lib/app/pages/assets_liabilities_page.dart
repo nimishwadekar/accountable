@@ -27,18 +27,37 @@ List<Account> eligibleManualValuationAccounts(
   AppDataSnapshot data,
   DateTime date,
 ) {
-  final valuedAccountIds = {
-    for (final valuation in data.dailyManualValuations)
-      if (_sameDate(valuation.date, date)) valuation.accountId,
-  };
-  return data.visibleAccounts.where((account) {
-    if (!account.isValuationAccount) return false;
-    if (date.isBefore(account.openingDate)) return false;
-    if (account.closingDate != null && date.isAfter(account.closingDate!)) {
-      return false;
-    }
-    return !valuedAccountIds.contains(account.id);
-  }).toList();
+  return data.visibleAccounts
+      .where((account) => account.isValuationAccount)
+      .where(
+        (account) => isManualValuationDateAllowed(
+          date: date,
+          account: account,
+          existing: data.dailyManualValuations,
+        ),
+      )
+      .toList();
+}
+
+/// Why the valuation form has no eligible accounts on [date]: an unusable
+/// date explains itself instead of silently emptying the account list.
+String manualValuationEmptyStateMessage(AppDataSnapshot data, DateTime date) {
+  final candidates = data.visibleAccounts
+      .where((account) => account.isValuationAccount)
+      .toList();
+  if (candidates.isEmpty) {
+    return 'No accounts use manual valuations.';
+  }
+  final anyOpenOnDate = candidates.any(
+    (account) =>
+        !date.isBefore(account.openingDate) &&
+        (account.closingDate == null || !date.isAfter(account.closingDate!)),
+  );
+  if (!anyOpenOnDate) {
+    return 'No valuation account was open on ${formatDate(date)}.';
+  }
+  return 'Every open valuation account already has a value on '
+      '${formatDate(date)}.';
 }
 
 bool isManualValuationDateAllowed({
@@ -269,8 +288,8 @@ class _DailyValuationsFormState extends State<_DailyValuationsForm> {
               ),
               const SizedBox(height: AppSpacing.lg),
               if (accounts.isEmpty)
-                const EmptyState(
-                  message: 'No accounts need a valuation on this date.',
+                EmptyState(
+                  message: manualValuationEmptyStateMessage(widget.data, _date),
                 )
               else
                 for (final account in accounts) ...[
@@ -354,9 +373,10 @@ class _DailyValuationsFormState extends State<_DailyValuationsForm> {
     for (final account in accountsWithValues) {
       final currency = widget.data.currenciesById[account.currencyId]!;
       final rawValue = _controllers[account.id]!.text.trim();
-      final enteredValue = account.isLiability && !rawValue.startsWith('-')
-          ? '-$rawValue'
-          : rawValue;
+      // The form collects non-negative amounts only; the liability sign is
+      // applied here, matching the write validator (liabilities are stored
+      // as negative values).
+      final enteredValue = account.isLiability ? '-$rawValue' : rawValue;
       final value = Money.fromMajorUnits(
         value: enteredValue,
         currency: currency,

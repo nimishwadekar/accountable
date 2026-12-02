@@ -1,3 +1,4 @@
+import 'account_balance_calculator.dart';
 import 'models/models.dart';
 
 class AppDataSnapshot {
@@ -235,10 +236,8 @@ class AppDataSnapshot {
       '${value.month.toString().padLeft(2, '0')}-'
       '${value.day.toString().padLeft(2, '0')}';
 
-  late final Map<String, Money> ledgerBalances = _calculateLedgerBalances(
-    accounts,
-    transactions,
-  );
+  late final Map<String, Money> ledgerBalances = AccountBalanceCalculator()
+      .calculate(accounts: accounts, transactions: transactions);
   late final Map<String, Map<String, Money>>
   balancesAfterTransactionByAccountId = _calculateBalancesAfterTransactions(
     accounts,
@@ -249,6 +248,49 @@ class AppDataSnapshot {
   final Map<String, IncomeAllocation> incomeAllocationsById;
   final Map<String, NetWorthAchievement> achievementsById;
 
+  /// Copies this snapshot with the provided fields replaced; omitted (or
+  /// null) arguments keep the current value. Nullable fields such as
+  /// [dailyProcessedThrough] therefore cannot be cleared through this
+  /// method. Derived indexes and sorted views are recomputed for the new
+  /// values, so every copy stays consistent by construction.
+  AppDataSnapshot copyWith({
+    List<Account>? accounts,
+    List<Category>? categories,
+    List<CurrencyDefinition>? currencies,
+    List<Tag>? tags,
+    List<Transaction>? transactions,
+    List<Transaction>? transactionsToMigrate,
+    List<ExchangeRate>? exchangeRates,
+    List<DailyAccountBalance>? dailyAccountBalances,
+    List<DailyNetWorth>? dailyNetWorth,
+    List<DailyManualValuation>? dailyManualValuations,
+    List<DisplayPreference>? displayPreferences,
+    List<TransactionTemplate>? transactionTemplates,
+    List<IncomeAllocation>? incomeAllocations,
+    List<NetWorthAchievement>? achievements,
+    DateTime? achievementStartDate,
+    Map<String, String>? metadata,
+    DateTime? dailyProcessedThrough,
+  }) => AppDataSnapshot(
+    accounts: accounts ?? this.accounts,
+    categories: categories ?? this.categories,
+    currencies: currencies ?? this.currencies,
+    tags: tags ?? this.tags,
+    transactions: transactions ?? this.transactions,
+    transactionsToMigrate: transactionsToMigrate ?? this.transactionsToMigrate,
+    exchangeRates: exchangeRates ?? this.exchangeRates,
+    dailyAccountBalances: dailyAccountBalances ?? this.dailyAccountBalances,
+    dailyNetWorth: dailyNetWorth ?? this.dailyNetWorth,
+    dailyManualValuations: dailyManualValuations ?? this.dailyManualValuations,
+    displayPreferences: displayPreferences ?? this.displayPreferences,
+    transactionTemplates: transactionTemplates ?? this.transactionTemplates,
+    incomeAllocations: incomeAllocations ?? this.incomeAllocations,
+    achievements: achievements ?? this.achievements,
+    achievementStartDate: achievementStartDate ?? this.achievementStartDate,
+    metadata: metadata ?? this.metadata,
+    dailyProcessedThrough: dailyProcessedThrough ?? this.dailyProcessedThrough,
+  );
+
   AppDataSnapshot withAchievementEarned(String achievementId, bool earned) =>
       withAchievements([
         for (final achievement in achievements)
@@ -258,46 +300,19 @@ class AppDataSnapshot {
       ]);
 
   AppDataSnapshot withAchievements(List<NetWorthAchievement> value) =>
-      AppDataSnapshot(
-        accounts: accounts,
-        categories: categories,
-        currencies: currencies,
-        tags: tags,
-        transactions: transactions,
-        transactionsToMigrate: transactionsToMigrate,
-        exchangeRates: exchangeRates,
-        dailyAccountBalances: dailyAccountBalances,
-        dailyNetWorth: dailyNetWorth,
-        dailyManualValuations: dailyManualValuations,
-        displayPreferences: displayPreferences,
-        transactionTemplates: transactionTemplates,
-        incomeAllocations: incomeAllocations,
-        achievements: value,
-        achievementStartDate: achievementStartDate,
-        metadata: metadata,
-        dailyProcessedThrough: dailyProcessedThrough,
-      );
+      copyWith(achievements: value);
 
   AppDataSnapshot withAdditionalTransactions(List<Transaction> additional) =>
-      AppDataSnapshot(
-        accounts: accounts,
-        categories: categories,
-        currencies: currencies,
-        tags: tags,
-        transactions: [...transactions, ...additional],
-        transactionsToMigrate: transactionsToMigrate,
-        exchangeRates: exchangeRates,
-        dailyAccountBalances: dailyAccountBalances,
-        dailyNetWorth: dailyNetWorth,
-        dailyManualValuations: dailyManualValuations,
-        displayPreferences: displayPreferences,
-        transactionTemplates: transactionTemplates,
-        incomeAllocations: incomeAllocations,
-        achievements: achievements,
-        achievementStartDate: achievementStartDate,
-        metadata: metadata,
-        dailyProcessedThrough: dailyProcessedThrough,
-      );
+      copyWith(transactions: [...transactions, ...additional]);
+
+  /// Adopts appended valuation rows without re-reading the spreadsheet. The
+  /// per-account indexes re-sort by date on construction, so append order
+  /// does not matter.
+  AppDataSnapshot withAdditionalManualValuations(
+    List<DailyManualValuation> additional,
+  ) => copyWith(
+    dailyManualValuations: [...dailyManualValuations, ...additional],
+  );
 
   /// Adopts the final derived-table state from a daily maintenance pass
   /// without re-reading the spreadsheet. Mirrors
@@ -308,24 +323,12 @@ class AppDataSnapshot {
     List<DailyNetWorth>? dailyNetWorth,
     Map<String, String>? metadata,
     DateTime? dailyProcessedThrough,
-  }) => AppDataSnapshot(
-    accounts: accounts,
-    categories: categories,
-    currencies: currencies,
-    tags: tags,
-    transactions: transactions,
-    transactionsToMigrate: transactionsToMigrate,
-    exchangeRates: exchangeRates ?? this.exchangeRates,
-    dailyAccountBalances: dailyAccountBalances ?? this.dailyAccountBalances,
-    dailyNetWorth: dailyNetWorth ?? this.dailyNetWorth,
-    dailyManualValuations: dailyManualValuations,
-    displayPreferences: displayPreferences,
-    transactionTemplates: transactionTemplates,
-    incomeAllocations: incomeAllocations,
-    achievements: achievements,
-    achievementStartDate: achievementStartDate,
-    metadata: metadata ?? this.metadata,
-    dailyProcessedThrough: dailyProcessedThrough ?? this.dailyProcessedThrough,
+  }) => copyWith(
+    exchangeRates: exchangeRates,
+    dailyAccountBalances: dailyAccountBalances,
+    dailyNetWorth: dailyNetWorth,
+    metadata: metadata,
+    dailyProcessedThrough: dailyProcessedThrough,
   );
 
   DisplayPreference? displayPreferenceFor(String entityType, String entityId) =>
@@ -422,29 +425,6 @@ class AppDataSnapshot {
     return [for (final entry in indexed) entry.value];
   }
 
-  static Map<String, Money> _calculateLedgerBalances(
-    Iterable<Account> accounts,
-    Iterable<Transaction> transactions,
-  ) {
-    final balances = <String, Money>{
-      for (final account in accounts) account.id: account.openingBalance,
-    };
-    for (final transaction in transactions) {
-      if (transaction.sourceAccountId != null &&
-          transaction.sourceAmount != null) {
-        final accountId = transaction.sourceAccountId!;
-        balances[accountId] = balances[accountId]! - transaction.sourceAmount!;
-      }
-      if (transaction.destinationAccountId != null &&
-          transaction.destinationAmount != null) {
-        final accountId = transaction.destinationAccountId!;
-        balances[accountId] =
-            balances[accountId]! + transaction.destinationAmount!;
-      }
-    }
-    return Map.unmodifiable(balances);
-  }
-
   static Map<String, Map<String, Money>> _calculateBalancesAfterTransactions(
     Iterable<Account> accounts,
     Iterable<Transaction> orderedTransactions,
@@ -454,21 +434,8 @@ class AppDataSnapshot {
     };
     final result = <String, Map<String, Money>>{};
     for (final transaction in orderedTransactions) {
-      final accountIds = <String>{};
-      if (transaction.sourceAccountId != null &&
-          transaction.sourceAmount != null) {
-        final accountId = transaction.sourceAccountId!;
-        balances[accountId] = balances[accountId]! - transaction.sourceAmount!;
-        accountIds.add(accountId);
-      }
-      if (transaction.destinationAccountId != null &&
-          transaction.destinationAmount != null) {
-        final accountId = transaction.destinationAccountId!;
-        balances[accountId] =
-            balances[accountId]! + transaction.destinationAmount!;
-        accountIds.add(accountId);
-      }
-      for (final accountId in accountIds) {
+      final touchedAccounts = applyTransactionToBalances(balances, transaction);
+      for (final accountId in touchedAccounts) {
         result.putIfAbsent(accountId, () => {})[transaction.id] =
             balances[accountId]!;
       }

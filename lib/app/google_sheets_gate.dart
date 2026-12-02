@@ -546,17 +546,25 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
         }
       });
       _rebuildNetWorth = (startDate) => _writeCoordinator.run(() async {
-        final latestData = await repository.reload();
+        // The valuation append that triggered this pass already adopted into
+        // the repository cache, so the pass starts from it; its rewritten
+        // net-worth rows are adopted the same way. Valuation saves therefore
+        // cost no full spreadsheet downloads.
+        final latestData = await repository.load();
         final maintenance = DailyMaintenanceService(
           client: api,
           data: latestData,
         );
         try {
-          await maintenance.rebuildNetWorth(startDate: startDate);
+          final result = await maintenance.rebuildNetWorth(
+            startDate: startDate,
+          );
+          return result.changed
+              ? await repository.adoptDailyTables(result)
+              : latestData;
         } finally {
           maintenance.close();
         }
-        return repository.reload();
       });
       var transitionedOnline = false;
       if (!_transactionFormActive) {

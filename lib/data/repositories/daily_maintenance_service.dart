@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:decimal/decimal.dart';
 import 'package:http/http.dart' as http;
 
+import '../account_balance_calculator.dart';
 import '../app_data_snapshot.dart';
 import '../models/models.dart';
 import '../sources/google_sheets_api.dart';
@@ -124,6 +125,13 @@ class DailyMaintenanceService {
     // _notAlreadyStored mutates these sets while deduping the appends, so the
     // stored-tail check must run before any of those passes.
     final storedTailIsKnown = _storedTailIsKnown(existingIds);
+    // The result below must filter against the IDs the spreadsheet held when
+    // this pass started: an externally deleted tail row that this pass
+    // re-appends would otherwise also be retained from the loaded snapshot,
+    // duplicating its ID with a stale value.
+    final sheetRateIds = Set.of(existingIds['rates']!);
+    final sheetBalanceIds = Set.of(existingIds['balances']!);
+    final sheetNetWorthIds = Set.of(existingIds['netWorth']!);
     final rates = <ExchangeRate>[...data.exchangeRates];
     final rateCandidates = <ExchangeRate>[];
     for (
@@ -210,17 +218,17 @@ class DailyMaintenanceService {
     return DailyMaintenanceResult(
       exchangeRates: [
         for (final rate in data.exchangeRates)
-          if (existingIds['rates']!.contains(rate.id)) rate,
+          if (sheetRateIds.contains(rate.id)) rate,
         ...missingRates,
       ],
       dailyAccountBalances: [
         for (final balance in data.dailyAccountBalances)
-          if (existingIds['balances']!.contains(balance.id)) balance,
+          if (sheetBalanceIds.contains(balance.id)) balance,
         ...missingBalances,
       ],
       dailyNetWorth: [
         for (final value in data.dailyNetWorth)
-          if (existingIds['netWorth']!.contains(value.id)) value,
+          if (sheetNetWorthIds.contains(value.id)) value,
         ...missingNetWorths,
       ],
       metadata: _metadataThrough(endDate),
@@ -257,16 +265,29 @@ class DailyMaintenanceService {
     dailyProcessedThroughMetadataKey: _dateString(endDate),
   };
 
-  Future<void> rebuildNetWorth({
+  /// Recomputes net-worth change points from [startDate] through yesterday
+  /// and rewrites the DailyNetWorth table. Returns the table contents the
+  /// pass left behind so callers can adopt them without re-reading the
+  /// spreadsheet.
+  Future<DailyMaintenanceResult> rebuildNetWorth({
     required DateTime startDate,
     DateTime? yesterday,
   }) async {
-    _requireProcessedThrough();
+    final processedThrough = _requireProcessedThrough();
     final start = _dateOnly(startDate);
     final end = _dateOnly(
       yesterday ?? DateTime.now().subtract(const Duration(days: 1)),
     );
-    if (start.isAfter(end)) return;
+    if (start.isAfter(end)) {
+      return DailyMaintenanceResult(
+        exchangeRates: data.exchangeRates,
+        dailyAccountBalances: data.dailyAccountBalances,
+        dailyNetWorth: data.dailyNetWorth,
+        metadata: data.metadata,
+        dailyProcessedThrough: processedThrough,
+        changed: false,
+      );
+    }
 
     final rates = _LatestExchangeRateIndex(data.exchangeRates);
     final balances = _balancesThrough(
@@ -293,6 +314,14 @@ class DailyMaintenanceService {
       RuntimeTableSchemas.dailyNetWorth.headers,
       for (final value in merged) _netWorthRow(value),
     ]);
+    return DailyMaintenanceResult(
+      exchangeRates: data.exchangeRates,
+      dailyAccountBalances: data.dailyAccountBalances,
+      dailyNetWorth: merged,
+      metadata: data.metadata,
+      dailyProcessedThrough: processedThrough,
+      changed: true,
+    );
   }
 
   /// Reconciles daily change-point rows against the current source snapshot.
@@ -707,7 +736,7 @@ class DailyMaintenanceService {
             currencyId: currency.id,
             rateToUsd: currency.id == 'USD'
                 ? Decimal.one
-                : _rateToUsd(rates, currency.id),
+                : _rateToUsd(rates, currency.id, queryDate),
             sourceRateDate: queryDate,
             retrievedAt: retrievedAt,
           ),
@@ -760,8 +789,27 @@ class DailyMaintenanceService {
     }
   }
 
-  Decimal _rateToUsd(Map<String, dynamic> rates, String currencyId) {
-    final unitsPerUsd = Decimal.parse(rates[currencyId].toString());
+  Decimal _rateToUsd(
+    Map<String, dynamic> rates,
+    String currencyId,
+    DateTime queryDate,
+  ) {
+    final quote = rates[currencyId];
+    // The provider returns JSON numbers; some clients and fixtures encode
+    // them as strings. Anything else means the provider never quoted the
+    // currency, which must fail with a named account of the problem instead
+    // of a Decimal parse crash.
+    final parseable = quote is num
+        ? quote.isFinite
+        : quote is String && double.tryParse(quote) != null;
+    if (!parseable) {
+      throw StateError(
+        'Frankfurter has no $currencyId quote for ${_dateString(queryDate)}. '
+        'Every Currencies sheet row must be quoted by Frankfurter; remove '
+        '$currencyId from the sheet or choose a supported currency.',
+      );
+    }
+    final unitsPerUsd = Decimal.parse(quote.toString());
     if (unitsPerUsd == Decimal.zero) {
       throw StateError('Frankfurter returned a zero rate for $currencyId.');
     }
@@ -796,7 +844,7 @@ class DailyMaintenanceService {
     ) {
       for (final transaction
           in data.transactionsByDate[date] ?? const <Transaction>[]) {
-        _applyTransaction(balances, transaction);
+        applyTransactionToBalances(balances, transaction);
       }
       if (date.isBefore(startDate)) continue;
       final retrievedAt = DateTime.now().toUtc();
@@ -921,20 +969,6 @@ class DailyMaintenanceService {
     netWorth.amount.toMajorUnitsString(data.currenciesById['USD']!),
     netWorth.retrievedAt.toUtc().toIso8601String(),
   ];
-
-  void _applyTransaction(Map<String, Money> balances, Transaction transaction) {
-    if (transaction.sourceAccountId != null &&
-        transaction.sourceAmount != null) {
-      final accountId = transaction.sourceAccountId!;
-      balances[accountId] = balances[accountId]! - transaction.sourceAmount!;
-    }
-    if (transaction.destinationAccountId != null &&
-        transaction.destinationAmount != null) {
-      final accountId = transaction.destinationAccountId!;
-      balances[accountId] =
-          balances[accountId]! + transaction.destinationAmount!;
-    }
-  }
 
   Money _toUsd(Money balance, ExchangeRate rate) {
     final amount = balance.toMajorUnits(

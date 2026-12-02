@@ -125,6 +125,64 @@ void main() {
       expect(appendedIds, isNot(contains('${_date(day2)}-checking')));
     },
   );
+
+  test(
+    'an externally deleted tail row is restored once and adopted exactly',
+    () async {
+      final fixture = await _fixture(yesterday: day2);
+      // The loaded snapshot knows the steady-state day-2 rows. Roll its
+      // in-memory checkpoint back a day — as if this launch is the first of
+      // a new day — while the spreadsheet separately loses one stored tail
+      // row, as another device deleting it after this snapshot loaded would
+      // cause.
+      final data = fixture.data.withDailyHistory(
+        metadata: {
+          ...fixture.data.metadata,
+          dailyProcessedThroughMetadataKey: _date(day1),
+        },
+        dailyProcessedThrough: day1,
+      );
+      fixture.client.tables[GoogleSheetsRanges.dailyAccountBalances]!
+          .removeWhere((row) => row.first == '${_date(day2)}-checking');
+      fixture.httpRequests.clear();
+
+      final service = DailyMaintenanceService(
+        client: fixture.client,
+        data: data,
+        httpClient: _frankfurter(fixture.httpRequests),
+      );
+      final result = await service.catchUp(yesterday: day2);
+      service.close();
+
+      expect(result.changed, isTrue);
+      // The sheet holds a subset of the snapshot's rows, so adoption is
+      // still safe: the deleted row is recomputed and re-appended.
+      expect(result.adoptable, isTrue);
+      expect(
+        fixture.client.appendedRows
+            .map((row) => row.first)
+            .where((id) => id == '${_date(day2)}-checking'),
+        hasLength(1),
+      );
+      // No row ID may appear twice in the adopted lists: the snapshot's
+      // stale copy of the deleted row must be filtered out, not merged in
+      // next to the re-appended row.
+      for (final ids in [
+        result.exchangeRates.map((rate) => rate.id),
+        result.dailyAccountBalances.map((balance) => balance.id),
+        result.dailyNetWorth.map((value) => value.id),
+      ]) {
+        final listed = ids.toList();
+        expect(ids.toSet().length, listed.length);
+      }
+
+      final adopted = await fixture.repository.adoptDailyTables(result);
+      // A fresh repository reading the post-append spreadsheet must parse
+      // exactly what the adopted snapshot describes.
+      final fresh = await GoogleSheetsAppDataRepository(fixture.client).load();
+      _expectSameDerivedTables(adopted, fresh);
+    },
+  );
 }
 
 void _expectSameDerivedTables(AppDataSnapshot adopted, AppDataSnapshot fresh) {

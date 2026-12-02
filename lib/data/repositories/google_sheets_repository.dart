@@ -110,7 +110,12 @@ class GoogleSheetsAppDataRepository implements AppDataRepository {
           ),
         ],
     ]);
-    return reload();
+    // The append succeeded; adopt it locally instead of re-reading the
+    // spreadsheet. AppShell's net-worth rebuild adopts its rows the same way,
+    // so saving valuations costs no full downloads.
+    final updated = current.withAdditionalManualValuations(valuations);
+    _cachedSnapshot = updated;
+    return updated;
   }
 
   @override
@@ -188,8 +193,8 @@ class GoogleSheetsAppDataRepository implements AppDataRepository {
       GoogleSheetsRanges.transactionTemplates,
       _transactionTemplateRow(
         template,
-        accounts: (await load()).accountsById,
-        currencies: (await load()).currenciesById,
+        accounts: current.accountsById,
+        currencies: current.currenciesById,
       ),
     );
     return reload();
@@ -354,21 +359,24 @@ class GoogleSheetsAppDataRepository implements AppDataRepository {
     final firstCreatedAt = (now ?? DateTime.now()).toUtc();
     final firstSheetRow = 2;
     final lastSheetRow = migrations.length + 1;
+    final migrationSchema = RuntimeTableSchemas.transactionsToMigrate;
     await api.updateRanges({
-      '${GoogleSheetsRanges.transactionsToMigrate.split('!').first}!A$firstSheetRow:A$lastSheetRow':
-          [
-            for (var index = 0; index < migrations.length; index++)
-              ['MIG$token${(index + 1).toString().padLeft(4, '0')}'],
-          ],
-      '${GoogleSheetsRanges.transactionsToMigrate.split('!').first}!K$firstSheetRow:K$lastSheetRow':
-          [
-            for (var index = 0; index < migrations.length; index++)
-              [
-                firstCreatedAt
-                    .add(Duration(seconds: index * 10))
-                    .toIso8601String(),
-              ],
-          ],
+      migrationSchema.columnRange(
+        'transaction_id',
+        firstRow: firstSheetRow,
+        lastRow: lastSheetRow,
+      ): [
+        for (var index = 0; index < migrations.length; index++)
+          ['MIG$token${(index + 1).toString().padLeft(4, '0')}'],
+      ],
+      migrationSchema.columnRange(
+        'created_at',
+        firstRow: firstSheetRow,
+        lastRow: lastSheetRow,
+      ): [
+        for (var index = 0; index < migrations.length; index++)
+          [firstCreatedAt.add(Duration(seconds: index * 10)).toIso8601String()],
+      ],
     });
 
     return MigrationBatchStatus.fromSnapshot(await reload());
