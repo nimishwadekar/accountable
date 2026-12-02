@@ -7,6 +7,7 @@
   "additionalOauthOrigins": [
     "http://localhost:9000"
   ],
-  "sheetsScope": "https://www.googleapis.com/auth/spreadsheets",
+  "sheetsScope": "https://www.googleapis.com/auth/drive.file",
+  "pickerApiKey": null,
   "migration_assistance": false
 }

@@ -147,7 +147,7 @@ class GoogleAuthService {
       return null;
     }
     final account = AccountableGoogleAccount(email: session.email);
-    if (session.hasUsableToken()) {
+    if (session.scope == config.sheetsScope && session.hasUsableToken()) {
       _sheetsAccount = account;
       _sheetsAccessToken = session.accessToken;
       _sheetsTokenExpiresAt = session.expiresAt;
@@ -236,6 +236,7 @@ class GoogleAuthService {
       await sessionStore.write(
         AuthSession(
           email: account.email,
+          scope: config.sheetsScope,
           accessToken: token,
           expiresAt: _sheetsTokenExpiresAt,
         ),

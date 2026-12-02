@@ -53,6 +53,7 @@ final class AccountableConfig {
     this.oauthOrigin = '',
     this.sheetsScope = '',
     this.additionalOauthOrigins = const [],
+    this.pickerApiKey,
     this.migrationAssistance = false,
     this.debugStartupScenario = StartupScenario.off,
   });
@@ -64,10 +65,19 @@ final class AccountableConfig {
   final String oauthOrigin;
   final List<String> additionalOauthOrigins;
   final String sheetsScope;
+  final String? pickerApiKey;
   final bool migrationAssistance;
   final StartupScenario debugStartupScenario;
 
   List<String> get oauthOrigins => [oauthOrigin, ...additionalOauthOrigins];
+
+  /// The Cloud project number, which Google Picker needs to bind the
+  /// per-file access grant to this app. OAuth client IDs start with the
+  /// project number, so it is derived from the configured client ID.
+  String? get googleCloudProjectNumber {
+    final prefix = googleClientId.split('-').first;
+    return RegExp(r'^\d+$').hasMatch(prefix) ? prefix : null;
+  }
 
   bool get isCsvDataSource => dataSource == AccountableDataSource.csv;
 
@@ -106,6 +116,7 @@ final class AccountableConfig {
         'additionalOauthOrigins',
       ),
       sheetsScope: _requireString(json, 'sheetsScope'),
+      pickerApiKey: _optionalString(json, 'pickerApiKey'),
       migrationAssistance: _optionalBoolean(json, 'migration_assistance'),
       debugStartupScenario: _parseDebugStartupScenario(
         json['debug_startup_scenario'],
@@ -119,6 +130,17 @@ final class AccountableConfig {
       return value;
     }
     throw FormatException('assets/config.json is missing "$key".');
+  }
+
+  static String? _optionalString(Map<String, dynamic> json, String key) {
+    final value = json[key];
+    if (value == null || (value is String && value.isEmpty)) {
+      return null;
+    }
+    if (value is! String) {
+      throw FormatException('assets/config.json "$key" must be a string.');
+    }
+    return value;
   }
 
   static StartupScenario _parseDebugStartupScenario(Object? value) {

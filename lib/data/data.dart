@@ -28,5 +28,6 @@ export 'sources/google_auth_errors.dart';
 export 'sources/google_sheets_api.dart';
 export 'sources/local_dataset_store.dart';
 export 'sources/form_snapshot_store.dart';
+export 'sources/spreadsheet_picker.dart';
 export 'sources/transaction_outbox_store.dart';
 export 'sources/transaction_write_coordinator.dart';

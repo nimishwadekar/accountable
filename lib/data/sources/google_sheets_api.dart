@@ -4,6 +4,25 @@ import 'package:http/http.dart' as http;
 import 'bearer_client.dart';
 import '../table_schema.dart';
 
+/// The Sheets API rejected access to the configured spreadsheet (HTTP 403
+/// or 404).
+///
+/// With the per-file `drive.file` scope this means the spreadsheet has not
+/// been connected to the app through Google's file picker yet — or the
+/// connection was revoked — so the caller should offer the picker flow
+/// instead of reporting a raw API error.
+class SpreadsheetAccessDeniedException implements Exception {
+  const SpreadsheetAccessDeniedException(this.status, this.message);
+
+  final int status;
+  final String message;
+
+  @override
+  String toString() =>
+      'Google Sheets denied access to the spreadsheet '
+      '(HTTP $status): $message';
+}
+
 abstract class SheetsTableClient {
   Future<List<List<String>>> readRange(String range);
 
@@ -56,34 +75,51 @@ class GoogleSheetsApi implements SheetsTableClient {
   final http.Client _client;
   late final sheets.SheetsApi _sheetsApi;
 
-  @override
-  Future<List<List<String>>> readRange(String range) async {
-    final response = await _sheetsApi.spreadsheets.values.get(
-      spreadsheetId,
-      range,
-      valueRenderOption: 'UNFORMATTED_VALUE',
-      dateTimeRenderOption: 'FORMATTED_STRING',
-    );
-    return _normalizeRows(response.values);
+  /// Runs a Sheets API call, translating access rejections into
+  /// [SpreadsheetAccessDeniedException] so callers can distinguish "connect
+  /// the spreadsheet" from other failures.
+  Future<T> _guard<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on sheets.DetailedApiRequestError catch (error) {
+      final status = error.status ?? 0;
+      if (status == 403 || status == 404) {
+        throw SpreadsheetAccessDeniedException(status, error.message ?? '');
+      }
+      rethrow;
+    }
   }
 
   @override
-  Future<Map<String, List<List<String>>>> batchReadRanges(
-    List<String> ranges,
-  ) async {
-    final response = await _sheetsApi.spreadsheets.values.batchGet(
-      spreadsheetId,
-      ranges: ranges,
-      valueRenderOption: 'UNFORMATTED_VALUE',
-      dateTimeRenderOption: 'FORMATTED_STRING',
-    );
-    final valueRanges = response.valueRanges ?? const <sheets.ValueRange>[];
-    return {
-      for (var index = 0; index < ranges.length; index++)
-        ranges[index]: index < valueRanges.length
-            ? _normalizeRows(valueRanges[index].values)
-            : const <List<String>>[],
-    };
+  Future<List<List<String>>> readRange(String range) {
+    return _guard(() async {
+      final response = await _sheetsApi.spreadsheets.values.get(
+        spreadsheetId,
+        range,
+        valueRenderOption: 'UNFORMATTED_VALUE',
+        dateTimeRenderOption: 'FORMATTED_STRING',
+      );
+      return _normalizeRows(response.values);
+    });
+  }
+
+  @override
+  Future<Map<String, List<List<String>>>> batchReadRanges(List<String> ranges) {
+    return _guard(() async {
+      final response = await _sheetsApi.spreadsheets.values.batchGet(
+        spreadsheetId,
+        ranges: ranges,
+        valueRenderOption: 'UNFORMATTED_VALUE',
+        dateTimeRenderOption: 'FORMATTED_STRING',
+      );
+      final valueRanges = response.valueRanges ?? const <sheets.ValueRange>[];
+      return {
+        for (var index = 0; index < ranges.length; index++)
+          ranges[index]: index < valueRanges.length
+              ? _normalizeRows(valueRanges[index].values)
+              : const <List<String>>[],
+      };
+    });
   }
 
   @override
@@ -92,50 +128,54 @@ class GoogleSheetsApi implements SheetsTableClient {
   }
 
   @override
-  Future<void> appendRows(String range, List<List<String>> values) async {
-    await _sheetsApi.spreadsheets.values.append(
-      sheets.ValueRange(
-        values: [for (final row in values) _coerceValues(range, row)],
-      ),
-      spreadsheetId,
-      range,
-      valueInputOption: 'USER_ENTERED',
-      insertDataOption: 'INSERT_ROWS',
-    );
+  Future<void> appendRows(String range, List<List<String>> values) {
+    return _guard(() async {
+      await _sheetsApi.spreadsheets.values.append(
+        sheets.ValueRange(
+          values: [for (final row in values) _coerceValues(range, row)],
+        ),
+        spreadsheetId,
+        range,
+        valueInputOption: 'USER_ENTERED',
+        insertDataOption: 'INSERT_ROWS',
+      );
+    });
   }
 
   @override
-  Future<void> replaceRange(String range, List<List<String>> values) async {
-    final existing = await _sheetsApi.spreadsheets.values.get(
-      spreadsheetId,
-      range,
-      valueRenderOption: 'UNFORMATTED_VALUE',
-      dateTimeRenderOption: 'FORMATTED_STRING',
-    );
-    await _sheetsApi.spreadsheets.values.update(
-      sheets.ValueRange(
-        values: [for (final row in values) _coerceValues(range, row)],
-      ),
-      spreadsheetId,
-      range,
-      valueInputOption: 'USER_ENTERED',
-    );
-
-    final existingRowCount = existing.values?.length ?? 0;
-    if (existingRowCount > values.length) {
-      final trailingRange = _trailingRange(
+  Future<void> replaceRange(String range, List<List<String>> values) {
+    return _guard(() async {
+      final existing = await _sheetsApi.spreadsheets.values.get(
+        spreadsheetId,
         range,
-        firstRow: values.length + 1,
-        lastRow: existingRowCount,
+        valueRenderOption: 'UNFORMATTED_VALUE',
+        dateTimeRenderOption: 'FORMATTED_STRING',
       );
-      if (trailingRange != null) {
-        await _sheetsApi.spreadsheets.values.clear(
-          sheets.ClearValuesRequest(),
-          spreadsheetId,
-          trailingRange,
+      await _sheetsApi.spreadsheets.values.update(
+        sheets.ValueRange(
+          values: [for (final row in values) _coerceValues(range, row)],
+        ),
+        spreadsheetId,
+        range,
+        valueInputOption: 'USER_ENTERED',
+      );
+
+      final existingRowCount = existing.values?.length ?? 0;
+      if (existingRowCount > values.length) {
+        final trailingRange = _trailingRange(
+          range,
+          firstRow: values.length + 1,
+          lastRow: existingRowCount,
         );
+        if (trailingRange != null) {
+          await _sheetsApi.spreadsheets.values.clear(
+            sheets.ClearValuesRequest(),
+            spreadsheetId,
+            trailingRange,
+          );
+        }
       }
-    }
+    });
   }
 
   @override
@@ -160,33 +200,37 @@ class GoogleSheetsApi implements SheetsTableClient {
       }
       updates.add(sheets.ValueRange(range: entry.key, values: rows));
     }
-    await _sheetsApi.spreadsheets.values.batchUpdate(
-      sheets.BatchUpdateValuesRequest(
-        valueInputOption: 'USER_ENTERED',
-        data: updates,
-      ),
-      spreadsheetId,
-    );
+    await _guard(() async {
+      await _sheetsApi.spreadsheets.values.batchUpdate(
+        sheets.BatchUpdateValuesRequest(
+          valueInputOption: 'USER_ENTERED',
+          data: updates,
+        ),
+        spreadsheetId,
+      );
+    });
   }
 
   @override
-  Future<void> updateRanges(Map<String, List<List<String>>> ranges) async {
-    if (ranges.isEmpty) return;
-    await _sheetsApi.spreadsheets.values.batchUpdate(
-      sheets.BatchUpdateValuesRequest(
-        valueInputOption: 'USER_ENTERED',
-        data: [
-          for (final entry in ranges.entries)
-            sheets.ValueRange(
-              range: entry.key,
-              values: [
-                for (final row in entry.value) _coerceValues(entry.key, row),
-              ],
-            ),
-        ],
-      ),
-      spreadsheetId,
-    );
+  Future<void> updateRanges(Map<String, List<List<String>>> ranges) {
+    if (ranges.isEmpty) return Future.value();
+    return _guard(() async {
+      await _sheetsApi.spreadsheets.values.batchUpdate(
+        sheets.BatchUpdateValuesRequest(
+          valueInputOption: 'USER_ENTERED',
+          data: [
+            for (final entry in ranges.entries)
+              sheets.ValueRange(
+                range: entry.key,
+                values: [
+                  for (final row in entry.value) _coerceValues(entry.key, row),
+                ],
+              ),
+          ],
+        ),
+        spreadsheetId,
+      );
+    });
   }
 
   @override
@@ -195,64 +239,66 @@ class GoogleSheetsApi implements SheetsTableClient {
     required String destinationSheetName,
     required int rowCount,
     required int columnCount,
-  }) async {
-    if (rowCount <= 0 || columnCount <= 0) {
-      throw ArgumentError('Row and column counts must be positive.');
-    }
-    final spreadsheet = await _sheetsApi.spreadsheets.get(
-      spreadsheetId,
-      $fields: 'sheets(properties(sheetId,title))',
-    );
-    int sheetIdFor(String title) {
-      for (final sheet in spreadsheet.sheets ?? const <sheets.Sheet>[]) {
-        final properties = sheet.properties;
-        if (properties?.title == title && properties?.sheetId != null) {
-          return properties!.sheetId!;
-        }
+  }) {
+    return _guard(() async {
+      if (rowCount <= 0 || columnCount <= 0) {
+        throw ArgumentError('Row and column counts must be positive.');
       }
-      throw StateError('Spreadsheet sheet "$title" was not found.');
-    }
+      final spreadsheet = await _sheetsApi.spreadsheets.get(
+        spreadsheetId,
+        $fields: 'sheets(properties(sheetId,title))',
+      );
+      int sheetIdFor(String title) {
+        for (final sheet in spreadsheet.sheets ?? const <sheets.Sheet>[]) {
+          final properties = sheet.properties;
+          if (properties?.title == title && properties?.sheetId != null) {
+            return properties!.sheetId!;
+          }
+        }
+        throw StateError('Spreadsheet sheet "$title" was not found.');
+      }
 
-    final sourceSheetId = sheetIdFor(sourceSheetName);
-    final destinationSheetId = sheetIdFor(destinationSheetName);
-    await _sheetsApi.spreadsheets.batchUpdate(
-      sheets.BatchUpdateSpreadsheetRequest(
-        requests: [
-          sheets.Request(
-            insertDimension: sheets.InsertDimensionRequest(
-              range: sheets.DimensionRange(
-                sheetId: destinationSheetId,
-                dimension: 'ROWS',
-                startIndex: 1,
-                endIndex: rowCount + 1,
+      final sourceSheetId = sheetIdFor(sourceSheetName);
+      final destinationSheetId = sheetIdFor(destinationSheetName);
+      await _sheetsApi.spreadsheets.batchUpdate(
+        sheets.BatchUpdateSpreadsheetRequest(
+          requests: [
+            sheets.Request(
+              insertDimension: sheets.InsertDimensionRequest(
+                range: sheets.DimensionRange(
+                  sheetId: destinationSheetId,
+                  dimension: 'ROWS',
+                  startIndex: 1,
+                  endIndex: rowCount + 1,
+                ),
+                inheritFromBefore: false,
               ),
-              inheritFromBefore: false,
             ),
-          ),
-          sheets.Request(
-            copyPaste: sheets.CopyPasteRequest(
-              source: sheets.GridRange(
-                sheetId: sourceSheetId,
-                startRowIndex: 1,
-                endRowIndex: rowCount + 1,
-                startColumnIndex: 0,
-                endColumnIndex: columnCount,
+            sheets.Request(
+              copyPaste: sheets.CopyPasteRequest(
+                source: sheets.GridRange(
+                  sheetId: sourceSheetId,
+                  startRowIndex: 1,
+                  endRowIndex: rowCount + 1,
+                  startColumnIndex: 0,
+                  endColumnIndex: columnCount,
+                ),
+                destination: sheets.GridRange(
+                  sheetId: destinationSheetId,
+                  startRowIndex: 1,
+                  endRowIndex: rowCount + 1,
+                  startColumnIndex: 0,
+                  endColumnIndex: columnCount,
+                ),
+                pasteType: 'PASTE_VALUES',
+                pasteOrientation: 'NORMAL',
               ),
-              destination: sheets.GridRange(
-                sheetId: destinationSheetId,
-                startRowIndex: 1,
-                endRowIndex: rowCount + 1,
-                startColumnIndex: 0,
-                endColumnIndex: columnCount,
-              ),
-              pasteType: 'PASTE_VALUES',
-              pasteOrientation: 'NORMAL',
             ),
-          ),
-        ],
-      ),
-      spreadsheetId,
-    );
+          ],
+        ),
+        spreadsheetId,
+      );
+    });
   }
 
   static String? _trailingRange(

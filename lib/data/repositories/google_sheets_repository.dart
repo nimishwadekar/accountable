@@ -793,6 +793,8 @@ class GoogleSheetsAppDataRepository implements AppDataRepository {
       return snapshot.withAchievements(updatedAchievements);
     } on DataValidationFailure {
       rethrow;
+    } on SpreadsheetAccessDeniedException {
+      rethrow;
     } catch (error) {
       throw DataLoadException(
         tableName: 'Google Sheets',

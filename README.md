@@ -12,7 +12,19 @@ Set `migration_assistance` to `true` to append the read-only Migration Assistanc
 
 The web client ID and spreadsheet ID are not secrets; OAuth access tokens are never stored in this file.
 
-After the first successful sign-in, the app remembers the account email, the short-lived (~1 hour) Sheets access token, and its expiry in browser storage (`accountable.auth_session.v1`) so subsequent launches skip Google's One Tap prompt entirely. A stored token is only reused while it is still valid and is cleared on sign-out; nothing stored can mint new tokens. The token's scope covers all spreadsheets the signed-in account can access, so its exposure is bounded by its one-hour lifetime.
+After the first successful sign-in, the app remembers the account email, the short-lived (~1 hour) Sheets access token, and its expiry in browser storage (`accountable.auth_session.v1`) so subsequent launches skip Google's One Tap prompt entirely. A stored token is only reused while it is still valid and is cleared on sign-out; nothing stored can mint new tokens.
+
+## Per-file spreadsheet access
+
+The app authorizes with the `drive.file` scope instead of the account-wide `spreadsheets` scope, so its tokens can only reach the one spreadsheet you explicitly connect to it — never the rest of your Google Sheets. Connecting happens through Google's own file picker: the first data load after a new sign-in opens a picker dialog, you choose the spreadsheet configured in `assets/config.json`, and Google records a per-user, per-file, per-project grant that persists until you revoke the app. Sign out, new browsers, cleared storage, and token expiry do not require reconnecting; only revoking the app in your Google Account settings, changing the OAuth client (Cloud project), or pointing `spreadsheetId` at a different spreadsheet does — and in those cases the app detects the missing grant and offers the picker again.
+
+One-time Cloud Console setup for the per-file flow:
+
+1. Enable the **Google Picker API** (`picker.googleapis.com`) in the Cloud project.
+2. Add the `https://www.googleapis.com/auth/drive.file` scope to the OAuth consent screen's scope list.
+3. Optionally create an API key and set `pickerApiKey` in `assets/config.json` (Google's Picker guide describes this key; the picker generally works without it when an OAuth token is present, and the key is not a secret).
+
+The picker binds the grant using the Cloud project number, which the app derives from the numeric prefix of `googleClientId`.
 
 ## Daily history Sheets
 

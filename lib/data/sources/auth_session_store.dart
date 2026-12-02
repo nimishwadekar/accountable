@@ -10,7 +10,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// nothing here can outlive the token's expiry or mint new tokens. The
 /// session is cleared on sign-out.
 class AuthSession {
-  AuthSession({required this.email, this.accessToken, this.expiresAt});
+  AuthSession({
+    required this.email,
+    required this.scope,
+    this.accessToken,
+    this.expiresAt,
+  });
 
   /// A cached token counts as usable only while this much validity
   /// remains, so a restored session never starts with a token that expires
@@ -18,6 +23,10 @@ class AuthSession {
   static const tokenValidityMargin = Duration(seconds: 60);
 
   final String email;
+
+  /// The OAuth scope the access token was issued for. A stored token can
+  /// only be reused while the configuration still requests this scope.
+  final String scope;
   final String? accessToken;
   final DateTime? expiresAt;
 
@@ -32,6 +41,7 @@ class AuthSession {
   Map<String, dynamic> toJson() => {
     'schema_version': SharedPreferencesAuthSessionStore.currentSchemaVersion,
     'email': email,
+    'scope': scope,
     if (accessToken != null) 'access_token': accessToken,
     if (expiresAt != null) 'expires_at': expiresAt!.toIso8601String(),
   };
@@ -40,6 +50,10 @@ class AuthSession {
     final email = json['email'];
     if (email is! String || email.isEmpty) {
       throw const FormatException('The auth session has no email.');
+    }
+    final scope = json['scope'];
+    if (scope is! String || scope.isEmpty) {
+      throw const FormatException('The auth session has no scope.');
     }
     final accessToken = json['access_token'];
     if (accessToken != null && accessToken is! String) {
@@ -51,6 +65,7 @@ class AuthSession {
     }
     return AuthSession(
       email: email,
+      scope: scope,
       accessToken: accessToken as String?,
       expiresAt: expiresAt == null ? null : DateTime.tryParse(expiresAt),
     );
@@ -69,7 +84,7 @@ class SharedPreferencesAuthSessionStore implements AuthSessionStore {
   SharedPreferencesAuthSessionStore({this.preferences});
 
   static const storageKey = 'accountable.auth_session.v1';
-  static const currentSchemaVersion = 1;
+  static const currentSchemaVersion = 2;
   final SharedPreferencesAsync? preferences;
 
   SharedPreferencesAsync get _preferences =>

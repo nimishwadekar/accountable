@@ -34,6 +34,7 @@ enum _GateState {
   signingIn,
   authorizingSheets,
   awaitingSheetsConsent,
+  awaitingFileGrant,
   loadingData,
   error,
   ready,
@@ -260,6 +261,7 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
         ],
       ),
       _GateState.awaitingSheetsConsent => _buildGrantSheetsButton(),
+      _GateState.awaitingFileGrant => _buildChooseSpreadsheetButton(),
       _GateState.configurationRequired ||
       _GateState.signedOut ||
       _GateState.error ||
@@ -280,6 +282,65 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
     label: const Text('Grant Sheets access'),
   );
 
+  Widget _buildChooseSpreadsheetButton() => FilledButton.icon(
+    onPressed: _chooseSpreadsheet,
+    icon: const Icon(Icons.table_chart_outlined),
+    label: const Text('Choose Spreadsheet'),
+  );
+
+  /// Opens Google's spreadsheet picker so the user can connect the
+  /// configured spreadsheet to the app — the one-time per-file grant for
+  /// the drive.file scope. Selecting the file in Google's own dialog
+  /// records the grant, so the sign-in retry afterwards just works.
+  Future<void> _chooseSpreadsheet() async {
+    final account = _account;
+    if (account == null) return;
+    final appId = widget.config.googleCloudProjectNumber;
+    if (appId == null) {
+      setState(() {
+        _error =
+            'The Google client ID in assets/config.json does not start with '
+            'a Cloud project number, so the spreadsheet picker cannot be '
+            'opened.';
+      });
+      return;
+    }
+    try {
+      final token = await _authService.authorizeSheets(account);
+      final selection = await openSpreadsheetPicker(
+        accessToken: token,
+        appId: appId,
+        developerKey: widget.config.pickerApiKey,
+        title: 'Connect your Accountable spreadsheet',
+      );
+      if (!mounted || selection == null) return;
+      if (selection.id != widget.config.spreadsheetId) {
+        _logTiming(
+          'picked spreadsheet "${selection.name}" which does not match config',
+        );
+        setState(() {
+          _error =
+              'That spreadsheet ("${selection.name}") is not the one this '
+              'app is configured for. Choose the spreadsheet configured in '
+              'assets/config.json.';
+        });
+        return;
+      }
+      _logTiming('spreadsheet connected; retrying data load');
+      setState(() => _error = null);
+      await _finishSignIn(account);
+    } on SheetsAuthorizationRequiredException {
+      if (!mounted) return;
+      setState(() {
+        _state = _GateState.awaitingSheetsConsent;
+        _error = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString());
+    }
+  }
+
   void _logTiming(String message) {
     if (!kDebugMode) return;
     debugPrint(
@@ -298,6 +359,9 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       _GateState.loadingData => 'Loading your financial data…',
       _GateState.awaitingSheetsConsent =>
         'Authorize Sheets access for your account to continue.',
+      _GateState.awaitingFileGrant =>
+        'Accountable can only access the spreadsheet you connect to it. '
+            'Connect the spreadsheet configured for this app to continue.',
       _GateState.signedOut || _GateState.error || _GateState.ready =>
         'Sign in with your authorized Google account to continue.',
       _GateState.configurationRequired => 'Add the Google OAuth client ID, spreadsheet ID, and allowed email in assets/config.json.',
@@ -595,6 +659,15 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
     } on SheetsAuthorizationRequiredException {
       if (!_isCurrentConnection(generation)) return;
       setState(() => _state = _GateState.awaitingSheetsConsent);
+    } on SpreadsheetAccessDeniedException {
+      // The per-file grant for the configured spreadsheet is missing (or
+      // was revoked): offer the picker so the user can connect it.
+      if (!_isCurrentConnection(generation)) return;
+      _logTiming('spreadsheet access denied; awaiting file connection');
+      setState(() {
+        _state = _GateState.awaitingFileGrant;
+        _error = null;
+      });
     } on DataValidationFailure catch (failure) {
       if (!_isCurrentConnection(generation)) return;
       setState(() {

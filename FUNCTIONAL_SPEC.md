@@ -532,19 +532,26 @@ OAuth configuration, account gating, the Sheets-backed runtime repository, and d
 
 Normal production startup will be:
 
-1. Restore the persisted auth session: reuse its access token when still valid, or renew it silently when expired.
+1. Restore the persisted auth session: reuse its access token when still valid for the configured scope, or renew it silently when expired.
 2. When nothing can be restored, attempt silent Google OAuth (One Tap), and if needed show interactive Google sign-in/consent.
 3. Validate the account against the configured allowed email — including the remembered account of a restored session, which is discarded when it no longer matches.
 4. Reject unauthorized accounts before any Sheets request.
 5. Load and validate source and daily tables.
-6. Run the launch daily-table maintenance against the loaded snapshot through yesterday (see below).
-7. Show the main app only after the initial snapshot is consistent.
+6. When the Sheets API denies access to the configured spreadsheet (HTTP 403/404 — the per-file grant is missing or was revoked), show the spreadsheet connection state instead of an error, and connect through Google's file picker.
+7. Run the launch daily-table maintenance against the loaded snapshot through yesterday (see below).
+8. Show the main app only after the initial snapshot is consistent.
+
+### Per-file spreadsheet access — implemented
+
+The app requests the `drive.file` scope, not the account-wide `spreadsheets` scope, so an access token can only ever reach the one spreadsheet connected to the app — the security boundary becomes the file itself rather than a promise about token handling. A spreadsheet is connected exactly once per (user, file, Cloud project): the gate opens Google's own picker dialog (spreadsheets-only list view, OAuth token plus the Cloud project number derived from the client ID), the user picks the file, and Google records the grant server-side. The picked ID must match the configured `spreadsheetId`; picking anything else shows an error and keeps the state. The picker lives behind a conditional import with a small host-page helper in `web/index.html`, and loads the Google API loader on demand.
+
+Reconnecting is needed only when the app's access is revoked in the user's Google Account settings, the OAuth client (Cloud project) changes, or the app is pointed at a different spreadsheet. Sign-out, new browsers, cleared browser storage, and ordinary token expiry do not affect the grant, which lives at Google — not in the browser. When a connection is missing, the app detects the Sheets API's access-denied response on the initial load and offers the picker again, so recovery is a one-step flow.
 
 ### Persisted auth session — implemented
 
-After the first successful Sheets authorization, the app remembers the account email, the access token, and its expiry in browser storage under a versioned record (`accountable.auth_session.v1`). The remembered email was verified by a Google ID token when the session was established; token renewal is pinned to that account, a stored token is only reused while more than a minute of validity remains, and an HTTP 401 discards it and forces a fresh silent request. Signing out clears the record, as does a remembered account that no longer matches the configured allowed email.
+After the first successful Sheets authorization, the app remembers the account email, the authorized scope, the access token, and its expiry in browser storage under the versioned record `accountable.auth_session.v1` (schema version 2). The remembered email was verified by a Google ID token when the session was established; token renewal is pinned to that account, a stored token is only reused while more than a minute of validity remains **and** the configuration still requests the same scope, and an HTTP 401 discards it and forces a fresh silent request. Signing out clears the record, as does a remembered account that no longer matches the configured allowed email.
 
-The access token is short-lived (about an hour), scoped to Google Sheets — which covers every spreadsheet the account can access, not only this app's — and cannot mint new tokens: the worst case for a token read from browser storage is Sheets access that expires within the hour. This is the standard single-page-app pattern; it trades that bounded exposure for eliminating the One Tap handshake (and its cooldown flakiness) from every returning launch.
+The access token is short-lived (about an hour), scoped to the single connected spreadsheet via `drive.file`, and cannot mint new tokens — the worst case for a token read from browser storage is access to exactly the data the app legitimately uses, expiring within the hour. This is the standard single-page-app pattern; it trades that bounded exposure for eliminating the One Tap handshake (and its cooldown flakiness) from every returning launch.
 
 Launch daily-table maintenance is a two-tier pass chosen by the caller:
 

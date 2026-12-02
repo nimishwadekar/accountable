@@ -14,16 +14,18 @@ void main() {
 
   AuthSession sessionWithExpiry(Duration fromNow) => AuthSession(
     email: 'user@example.com',
+    scope: 'https://www.googleapis.com/auth/drive.file',
     accessToken: 'token-123',
     expiresAt: DateTime.now().add(fromNow),
   );
 
-  test('round-trips email, token, and expiry through storage', () async {
+  test('round-trips email, scope, token, and expiry through storage', () async {
     final store = SharedPreferencesAuthSessionStore();
     final expiresAt = DateTime.now().add(const Duration(minutes: 30));
     await store.write(
       AuthSession(
         email: 'user@example.com',
+        scope: 'https://www.googleapis.com/auth/drive.file',
         accessToken: 'token-123',
         expiresAt: expiresAt,
       ),
@@ -31,6 +33,7 @@ void main() {
 
     final restored = await SharedPreferencesAuthSessionStore().read();
     expect(restored?.email, 'user@example.com');
+    expect(restored?.scope, 'https://www.googleapis.com/auth/drive.file');
     expect(restored?.accessToken, 'token-123');
     expect(restored?.expiresAt, expiresAt);
   });
@@ -53,7 +56,8 @@ void main() {
     final preferences = SharedPreferencesAsync();
     await preferences.setString(
       SharedPreferencesAuthSessionStore.storageKey,
-      '{"schema_version":99,"email":"user@example.com"}',
+      '{"schema_version":99,"email":"user@example.com",'
+      '"scope":"https://www.googleapis.com/auth/drive.file"}',
     );
 
     expect(await SharedPreferencesAuthSessionStore().read(), isNull);
@@ -63,7 +67,19 @@ void main() {
     final preferences = SharedPreferencesAsync();
     await preferences.setString(
       SharedPreferencesAuthSessionStore.storageKey,
-      '{"schema_version":1,"access_token":"token-123"}',
+      '{"schema_version":2,"scope":"https://www.googleapis.com/auth/drive.file",'
+      '"access_token":"token-123"}',
+    );
+
+    expect(await SharedPreferencesAuthSessionStore().read(), isNull);
+  });
+
+  test('reads nothing for a session without a scope', () async {
+    final preferences = SharedPreferencesAsync();
+    await preferences.setString(
+      SharedPreferencesAuthSessionStore.storageKey,
+      '{"schema_version":2,"email":"user@example.com",'
+      '"access_token":"token-123"}',
     );
 
     expect(await SharedPreferencesAuthSessionStore().read(), isNull);
@@ -79,10 +95,17 @@ void main() {
   });
 
   test('a session without a token has no usable token', () {
-    expect(AuthSession(email: 'user@example.com').hasUsableToken(), isFalse);
     expect(
       AuthSession(
         email: 'user@example.com',
+        scope: 'https://www.googleapis.com/auth/drive.file',
+      ).hasUsableToken(),
+      isFalse,
+    );
+    expect(
+      AuthSession(
+        email: 'user@example.com',
+        scope: 'https://www.googleapis.com/auth/drive.file',
         accessToken: 'token-123',
       ).hasUsableToken(),
       isFalse,
@@ -118,6 +141,7 @@ void main() {
     final now = DateTime(2026, 10, 1);
     final session = AuthSession(
       email: 'user@example.com',
+      scope: 'https://www.googleapis.com/auth/drive.file',
       accessToken: 'token-123',
       expiresAt: now.add(const Duration(minutes: 5)),
     );

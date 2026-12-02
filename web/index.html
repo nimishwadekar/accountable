@@ -37,6 +37,73 @@
        SDK's globals and injects the script itself if this preload never
        lands. -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
+
+  <!-- One-time spreadsheet connection for the per-file drive.file scope.
+       The Flutter app calls window.__accountableOpenSpreadsheetPicker from
+       Dart; the promise resolves with { id, name } for the picked
+       spreadsheet, or null when the dialog is canceled. Selecting a file in
+       Google's own dialog is what records the per-file access grant. -->
+  <script>
+    (function () {
+      var pickerReady = null;
+      function ensurePickerApi() {
+        if (pickerReady) return pickerReady;
+        pickerReady = new Promise(function (resolve, reject) {
+          function loadModule() {
+            try {
+              gapi.load('picker', function () { resolve(); });
+            } catch (error) { reject(error); }
+          }
+          if (window.gapi && window.gapi.load) { loadModule(); return; }
+          var script = document.createElement('script');
+          script.src = 'https://apis.google.com/js/api.js';
+          script.async = true;
+          script.onload = function () {
+            if (window.gapi && window.gapi.load) loadModule();
+            else reject(new Error('The Google API loader did not initialize.'));
+          };
+          script.onerror = function () {
+            reject(new Error('Failed to load the Google API loader script.'));
+          };
+          document.head.appendChild(script);
+        });
+        return pickerReady;
+      }
+      window.__accountableOpenSpreadsheetPicker = function (options) {
+        return ensurePickerApi().then(function () {
+          return new Promise(function (resolve) {
+            // List mode: with the per-file drive.file scope the user has
+            // not granted thumbnail access, so grid previews stay empty.
+            var view = new google.picker.DocsView(
+              google.picker.ViewId.SPREADSHEETS
+            ).setMode(google.picker.DocsViewMode.LIST);
+            var builder = new google.picker.PickerBuilder()
+              .addView(view)
+              .enableFeature(google.picker.Feature.NAV_HIDDEN)
+              .setOAuthToken(options.token)
+              .setAppId(options.appId)
+              .setCallback(function (data) {
+                var action = data[google.picker.Response.ACTION];
+                if (action === google.picker.Action.PICKED) {
+                  var doc = data[google.picker.Response.DOCUMENTS][0];
+                  resolve({
+                    id: doc[google.picker.Document.ID],
+                    name: doc[google.picker.Document.NAME]
+                  });
+                } else if (action === google.picker.Action.CANCEL) {
+                  resolve(null);
+                }
+              });
+            if (options.developerKey) {
+              builder = builder.setDeveloperKey(options.developerKey);
+            }
+            if (options.title) builder = builder.setTitle(options.title);
+            builder.build().setVisible(true);
+          });
+        });
+      };
+    })();
+  </script>
 </head>
 <body>
   <!--
