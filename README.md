@@ -12,6 +12,8 @@ Set `migration_assistance` to `true` to append the read-only Migration Assistanc
 
 The web client ID and spreadsheet ID are not secrets; OAuth access tokens are never stored in this file.
 
+After the first successful sign-in, the app remembers the account email, the short-lived (~1 hour) Sheets access token, and its expiry in browser storage (`accountable.auth_session.v1`) so subsequent launches skip Google's One Tap prompt entirely. A stored token is only reused while it is still valid and is cleared on sign-out; nothing stored can mint new tokens. The token's scope covers all spreadsheets the signed-in account can access, so its exposure is bounded by its one-hour lifetime.
+
 ## Daily history Sheets
 
 Google Sheets mode requires a `Metadata` sheet with `metadata_key,metadata_value` headers and both `daily_processed_through` (last fully processed day) and `achievement_tracking_start_date` (milestone tracking start). Daily maintenance reports an error if the checkpoint is missing; set it to the latest date covered by all three daily history sheets before connecting.

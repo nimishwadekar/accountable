@@ -37,7 +37,8 @@ class SheetsAuthorizationDelegate {
     _tokenClient!.requestAccessToken(
       oauth2.OverridableTokenClientConfig(
         scope: [config.sheetsScope],
-        prompt: interactive ? 'consent' : '',
+        // Non-interactive requests must never show UI — they fail instead.
+        prompt: interactive ? 'consent' : 'none',
         login_hint: account.email,
       ),
     );
@@ -65,7 +66,10 @@ class SheetsAuthorizationDelegate {
     pending.completeError(SheetsAuthorizationInteractionRequiredException());
   }
 
-  Future<void> clear(AccountableGoogleAccount account, String accessToken) async {}
+  Future<void> clear(
+    AccountableGoogleAccount account,
+    String accessToken,
+  ) async {}
 }
 
 class SheetsAuthorizationInteractionRequiredException implements Exception {

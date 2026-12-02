@@ -522,23 +522,29 @@ OAuth configuration, account gating, the Sheets-backed runtime repository, and d
 
 ### Authentication refinement — implemented
 
-- Wait up to 3 seconds for silent browser-session restoration before showing interactive sign-in.
-- Attempt Sheets-scope authorization silently after account restoration.
+- Restore the previous sign-in from a persisted auth session before any prompt: a still-valid Sheets access token is reused with no Google round trips at all, and an expired one is renewed through a single strictly silent token request (`prompt: 'none'`, no UI) pinned to the remembered account.
+- Wait up to 5 seconds for silent browser-session restoration (One Tap) before showing interactive sign-in; One Tap only runs when there is no persisted session to restore or its silent renewal failed.
+- Attempt Sheets-scope authorization silently after account restoration; non-interactive token requests never show UI — they fail so startup can distinguish "needs interaction" from "silently authorized".
+- Preload the Google Identity Services script in the host page alongside the Flutter engine so the sign-in SDK is ready before the app boots; the app polls for the SDK's globals and injects the script itself if the preload never lands.
 - Combine account restoration and Sheets authorization as early as the platform permits.
 - Provide explicit account switching/sign-out.
 - Show state-specific messages for restoration, sign-in, Sheets consent, data loading, unauthorized accounts, and configuration errors.
 
-Expired-token retry remains a follow-up integration task.
-
 Normal production startup will be:
 
-1. Attempt silent Google OAuth.
-2. If needed, show interactive Google sign-in/consent.
-3. Validate the returned account against the configured allowed email.
+1. Restore the persisted auth session: reuse its access token when still valid, or renew it silently when expired.
+2. When nothing can be restored, attempt silent Google OAuth (One Tap), and if needed show interactive Google sign-in/consent.
+3. Validate the account against the configured allowed email — including the remembered account of a restored session, which is discarded when it no longer matches.
 4. Reject unauthorized accounts before any Sheets request.
 5. Load and validate source and daily tables.
 6. Run the launch daily-table maintenance against the loaded snapshot through yesterday (see below).
 7. Show the main app only after the initial snapshot is consistent.
+
+### Persisted auth session — implemented
+
+After the first successful Sheets authorization, the app remembers the account email, the access token, and its expiry in browser storage under a versioned record (`accountable.auth_session.v1`). The remembered email was verified by a Google ID token when the session was established; token renewal is pinned to that account, a stored token is only reused while more than a minute of validity remains, and an HTTP 401 discards it and forces a fresh silent request. Signing out clears the record, as does a remembered account that no longer matches the configured allowed email.
+
+The access token is short-lived (about an hour), scoped to Google Sheets — which covers every spreadsheet the account can access, not only this app's — and cannot mint new tokens: the worst case for a token read from browser storage is Sheets access that expires within the hour. This is the standard single-page-app pattern; it trades that bounded exposure for eliminating the One Tap handshake (and its cooldown flakiness) from every returning launch.
 
 Launch daily-table maintenance is a two-tier pass chosen by the caller:
 
@@ -634,7 +640,7 @@ The browser will persist only the tables needed to render transaction forms:
 
 It will not persist Transactions, TransactionsToMigrate, daily tables, manual valuations, exchange rates, or other financial history.
 
-The snapshot is stored in browser storage under a separate versioned record and is atomically overwritten after every successful synchronization with the active data source. It includes `schema_version`, `saved_at`, and `data_source` metadata. Access tokens and credentials are never stored.
+The snapshot is stored in browser storage under a separate versioned record and is atomically overwritten after every successful synchronization with the active data source. It includes `schema_version`, `saved_at`, and `data_source` metadata. Access tokens live only in the separate, short-lived persisted auth session described above.
 
 ### Restricted startup mode
 

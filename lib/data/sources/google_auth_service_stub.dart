@@ -44,6 +44,12 @@ class GoogleAuthService {
     return Future<Future<AccountableGoogleAccount?>?>.value(result);
   }
 
+  /// Native platforms restore the Google session through the OS-level
+  /// lightweight authentication flow (and google_sign_in manages its own
+  /// authorization token cache), so there is no persisted session to
+  /// restore here.
+  Future<AccountableGoogleAccount?> restorePersistedSession() async => null;
+
   Future<AccountableGoogleAccount> authenticate() async {
     await initialize();
     final account = await _signIn.authenticate();

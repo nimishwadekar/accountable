@@ -31,6 +31,12 @@
 
   <title>Accountable</title>
   <link rel="manifest" href="manifest.json">
+
+  <!-- Preload Google Identity Services alongside the Flutter engine so the
+       sign-in SDK is ready before the app boots. The Dart side polls for the
+       SDK's globals and injects the script itself if this preload never
+       lands. -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <!--

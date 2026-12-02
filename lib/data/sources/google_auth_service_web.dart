@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 
 import 'package:google_identity_services_web/google_identity_services_web.dart'
     as gis_loader;
@@ -8,13 +10,16 @@ import 'package:google_identity_services_web/oauth2.dart' as oauth2;
 
 import '../../config/accountable_config.dart';
 import 'accountable_google_account.dart';
+import 'auth_session_store.dart';
 import 'gis_logging.dart';
 import 'google_auth_errors.dart';
 
 class GoogleAuthService {
-  GoogleAuthService({required this.config});
+  GoogleAuthService({required this.config, AuthSessionStore? sessionStore})
+    : sessionStore = sessionStore ?? SharedPreferencesAuthSessionStore();
 
   final AccountableConfig config;
+  final AuthSessionStore sessionStore;
   Future<void>? _initialization;
   static Future<void>? _webSdkInitialization;
   final StreamController<AccountableGoogleAccount> _events =
@@ -22,7 +27,9 @@ class GoogleAuthService {
   oauth2.TokenClient? _tokenClient;
   AccountableGoogleAccount? _sheetsAccount;
   String? _sheetsAccessToken;
+  DateTime? _sheetsTokenExpiresAt;
   Completer<String>? _pendingToken;
+  String? _pendingTokenEmail;
 
   Stream<AccountableGoogleAccount> get authenticationEvents => _events.stream;
 
@@ -44,7 +51,7 @@ class GoogleAuthService {
   Future<void> _loadWebSdk() async {
     final existing = _webSdkInitialization;
     if (existing != null) return existing;
-    final loading = gis_loader.loadWebSdk();
+    final loading = _awaitGisSdk();
     _webSdkInitialization = loading;
     try {
       await loading;
@@ -53,6 +60,37 @@ class GoogleAuthService {
         _webSdkInitialization = null;
       }
       rethrow;
+    }
+  }
+
+  /// Waits for the GIS SDK to be ready.
+  ///
+  /// web/index.html preloads the SDK script alongside the Flutter engine,
+  /// so it has usually executed before the app boots; its globals appear
+  /// at that moment, well before the window load event that the SDK's own
+  /// load callback waits for. Poll for the globals and fall back to
+  /// injecting the script ourselves when the preload never lands (a
+  /// blocked or failed request, or an unusual host page).
+  Future<void> _awaitGisSdk() async {
+    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    while (DateTime.now().isBefore(deadline)) {
+      if (_gisSdkLoaded()) return;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    await gis_loader.loadWebSdk();
+  }
+
+  bool _gisSdkLoaded() {
+    try {
+      final google = globalContext.getProperty<JSAny?>('google'.toJS);
+      if (google == null) return false;
+      final accounts = (google as JSObject).getProperty<JSAny?>(
+        'accounts'.toJS,
+      );
+      if (accounts == null) return false;
+      return (accounts as JSObject).getProperty<JSAny?>('id'.toJS) != null;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -83,6 +121,51 @@ class GoogleAuthService {
     gis.id.prompt();
     // One Tap delivers credentials through the event stream, if it runs.
     return null;
+  }
+
+  /// Restores the previous sign-in from the persisted auth session.
+  ///
+  /// A still-valid access token is reused directly — no Google round trips
+  /// at all — and an expired one is renewed with a strictly silent token
+  /// request (`prompt: 'none'`, no UI) pinned to the remembered account.
+  /// Returns the signed-in account, or null when the session cannot be
+  /// restored without interaction; the caller then falls back to the
+  /// One Tap flow.
+  Future<AccountableGoogleAccount?> restorePersistedSession() async {
+    // The origin allowlist normally lives in initialize(); the fast path
+    // never calls it, so enforce it here too. An unauthorized origin has
+    // no valid stored session anyway — return null so the One Tap path
+    // surfaces the proper origin error.
+    if (!config.oauthOrigins.contains(Uri.base.origin)) {
+      return null;
+    }
+    final session = await sessionStore.read();
+    if (session == null) return null;
+    if (session.email.toLowerCase() != config.allowedEmail.toLowerCase()) {
+      // The configuration no longer allows the remembered account.
+      await sessionStore.clear();
+      return null;
+    }
+    final account = AccountableGoogleAccount(email: session.email);
+    if (session.hasUsableToken()) {
+      _sheetsAccount = account;
+      _sheetsAccessToken = session.accessToken;
+      _sheetsTokenExpiresAt = session.expiresAt;
+      return account;
+    }
+    try {
+      await initialize();
+      final token = await _requestSheetsToken(account, interactive: false);
+      _sheetsAccount = account;
+      _sheetsAccessToken = token;
+      await _persistSession();
+      return account;
+    } catch (_) {
+      // The Google session is gone or consent was revoked. Keep the stored
+      // email so a later launch can try renewing again after a normal
+      // sign-in.
+      return null;
+    }
   }
 
   Future<AccountableGoogleAccount> authenticate() async =>
@@ -120,9 +203,16 @@ class GoogleAuthService {
     if (_sheetsAccount?.email != account.email) {
       _sheetsAccount = account;
       _sheetsAccessToken = null;
+      _sheetsTokenExpiresAt = null;
     }
     if (!forceRefresh && _sheetsAccessToken != null) return _sheetsAccessToken!;
+    if (forceRefresh) {
+      // The token was rejected (HTTP 401); do not keep returning it.
+      _sheetsAccessToken = null;
+      _sheetsTokenExpiresAt = null;
+    }
     _sheetsAccessToken = await _requestSheetsToken(account, interactive: false);
+    await _persistSession();
     return _sheetsAccessToken!;
   }
 
@@ -131,15 +221,53 @@ class GoogleAuthService {
   ) async {
     _sheetsAccessToken = await _requestSheetsToken(account, interactive: true);
     _sheetsAccount = account;
+    await _persistSession();
     return _sheetsAccessToken!;
+  }
+
+  /// Records the current sign-in so the next launch can skip One Tap.
+  /// Persisting is an optimization: a storage failure must never break
+  /// authorization.
+  Future<void> _persistSession() async {
+    final account = _sheetsAccount;
+    final token = _sheetsAccessToken;
+    if (account == null || token == null) return;
+    try {
+      await sessionStore.write(
+        AuthSession(
+          email: account.email,
+          accessToken: token,
+          expiresAt: _sheetsTokenExpiresAt,
+        ),
+      );
+    } catch (_) {
+      // Ignore: the next launch simply falls back to the One Tap flow.
+    }
   }
 
   Future<String> _requestSheetsToken(
     AccountableGoogleAccount account, {
     required bool interactive,
   }) async {
+    // A silent request already in flight for the same account also
+    // satisfies this call; replacing its completer would strand the
+    // earlier awaiter forever.
+    final inFlight = _pendingToken;
+    if (!interactive &&
+        inFlight != null &&
+        !inFlight.isCompleted &&
+        _pendingTokenEmail == account.email) {
+      return inFlight.future;
+    }
     final pending = Completer<String>();
+    // Fail, rather than strand, any request this one replaces (an
+    // interactive request, or one for a different account).
+    final replaced = _pendingToken;
+    if (replaced != null && !replaced.isCompleted) {
+      replaced.completeError(const SheetsAuthorizationRequiredException());
+    }
     _pendingToken = pending;
+    _pendingTokenEmail = account.email;
     _tokenClient ??= oauth2.oauth2.initTokenClient(
       oauth2.TokenClientConfig(
         client_id: config.googleClientId,
@@ -153,14 +281,20 @@ class GoogleAuthService {
     _tokenClient!.requestAccessToken(
       oauth2.OverridableTokenClientConfig(
         scope: [config.sheetsScope],
-        prompt: interactive ? 'consent' : '',
+        // Interactive requests force the consent screen; non-interactive
+        // requests must never show UI — they fail instead, so startup can
+        // distinguish "needs interaction" from "silently authorized".
+        prompt: interactive ? 'consent' : 'none',
         login_hint: account.email,
       ),
     );
     try {
       return await pending.future;
     } finally {
-      if (identical(_pendingToken, pending)) _pendingToken = null;
+      if (identical(_pendingToken, pending)) {
+        _pendingToken = null;
+        _pendingTokenEmail = null;
+      }
     }
   }
 
@@ -171,6 +305,10 @@ class GoogleAuthService {
     if (response.error != null || token == null || token.isEmpty) {
       pending.completeError(const SheetsAuthorizationRequiredException());
     } else {
+      final expiresIn = response.expires_in;
+      _sheetsTokenExpiresAt = expiresIn == null
+          ? null
+          : DateTime.now().add(Duration(seconds: expiresIn));
       pending.complete(token);
     }
   }
@@ -191,6 +329,8 @@ class GoogleAuthService {
   Future<void> signOut() async {
     _sheetsAccessToken = null;
     _sheetsAccount = null;
+    _sheetsTokenExpiresAt = null;
+    await sessionStore.clear();
     try {
       gis.id.disableAutoSelect();
     } catch (_) {

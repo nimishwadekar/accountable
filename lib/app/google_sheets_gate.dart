@@ -365,6 +365,19 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       });
     }
     try {
+      // A persisted session (remembered account plus its Sheets token)
+      // restores without One Tap: a still-valid token costs no Google
+      // round trips at all, and an expired one renews through a single
+      // strictly silent token request. One Tap only runs when there is
+      // nothing to restore.
+      final restored = await _authService.restorePersistedSession();
+      if (!mounted || _account != null) return;
+      if (restored != null) {
+        _logTiming('restored persisted Google session');
+        await _finishSignIn(restored);
+        return;
+      }
+      _logTiming('no persisted session to restore; trying silent sign-in');
       final attempt = await _authService.attemptSilentAuthentication();
       _logTiming(
         attempt == null
