@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../data/data.dart';
 import '../app_text_scaler.dart';
 import '../error_dialog.dart';
+import '../focus_restore.dart';
 import 'display_preferences_page.dart';
 import '../theme/design_tokens.dart';
 
@@ -243,18 +244,20 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _openDisplayPreferences(String type, String title) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (context) => FractionallySizedBox(
-        heightFactor: 0.92,
-        child: DisplayPreferencesPage(
-          title: title,
-          entityType: type,
-          data: widget.data!,
-          preferences: _preferencesByType[type] ?? const [],
-          onSave: (preferences) => _saveTypePreferences(type, preferences),
+    await openOverlayRestoringFocus(
+      () => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (context) => FractionallySizedBox(
+          heightFactor: 0.92,
+          child: DisplayPreferencesPage(
+            title: title,
+            entityType: type,
+            data: widget.data!,
+            preferences: _preferencesByType[type] ?? const [],
+            onSave: (preferences) => _saveTypePreferences(type, preferences),
+          ),
         ),
       ),
     );
@@ -306,23 +309,25 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _confirmRebuild() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rebuild daily tables?'),
-        content: const Text(
-          'This replaces all rows in the three derived daily tables. The source tables are not changed.',
+    final confirmed = await openOverlayRestoringFocus(
+      () => showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Rebuild daily tables?'),
+          content: const Text(
+            'This replaces all rows in the three derived daily tables. The source tables are not changed.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Rebuild'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Rebuild'),
-          ),
-        ],
       ),
     );
     if (!mounted || confirmed != true) return;

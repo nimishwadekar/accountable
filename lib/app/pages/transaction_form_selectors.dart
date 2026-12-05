@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../data/data.dart';
+import '../focus_restore.dart';
 import '../formatters.dart';
 import '../theme/design_tokens.dart';
 import 'account_balance_row.dart';
@@ -76,15 +77,17 @@ class TransactionAccountSelector extends StatelessWidget {
                 ),
               ),
         onTap: () async {
-          final selectedId = await showModalBottomSheet<String>(
-            context: context,
-            isScrollControlled: true,
-            showDragHandle: true,
-            builder: (_) => _AccountPicker(
-              accounts: accounts,
-              data: data,
-              selectedId: value,
-              forEntry: forEntry,
+          final selectedId = await openOverlayRestoringFocus(
+            () => showModalBottomSheet<String>(
+              context: context,
+              isScrollControlled: true,
+              showDragHandle: true,
+              builder: (_) => _AccountPicker(
+                accounts: accounts,
+                data: data,
+                selectedId: value,
+                forEntry: forEntry,
+              ),
             ),
           );
           if (selectedId == null) return;
@@ -128,14 +131,16 @@ class TransactionCategorySelector extends StatelessWidget {
             ? Text(requiredSelection ? 'Select category' : 'No category')
             : _CategorySummary(category: selected),
         onTap: () async {
-          final choice = await showModalBottomSheet<CategoryChoice>(
-            context: context,
-            isScrollControlled: true,
-            showDragHandle: true,
-            builder: (_) => _CategoryPicker(
-              categories: categories,
-              selectedId: value,
-              requiredSelection: requiredSelection,
+          final choice = await openOverlayRestoringFocus(
+            () => showModalBottomSheet<CategoryChoice>(
+              context: context,
+              isScrollControlled: true,
+              showDragHandle: true,
+              builder: (_) => _CategoryPicker(
+                categories: categories,
+                selectedId: value,
+                requiredSelection: requiredSelection,
+              ),
             ),
           );
           if (choice == null) return;

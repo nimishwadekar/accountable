@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app/formatters.dart';
+import '../../app/focus_restore.dart';
 import '../../app/pages/app_pages.dart';
 import '../../app/theme/design_tokens.dart';
 import '../../app/pages/transaction_form_selectors.dart';
@@ -804,11 +805,15 @@ class _AnalysisPageState extends State<AnalysisPage> {
   }
 
   Future<void> _openIncomeAllocationForm() async {
-    final allocation = await showDialog<IncomeAllocation>(
-      context: context,
-      barrierDismissible: false,
-      useSafeArea: false,
-      builder: (_) => IncomeAllocationDialog(data: widget.data),
+    // Dismissible so Escape and an outside click run the dialog's own
+    // PopScope close path, which confirms before discarding a dirty draft.
+    final allocation = await openOverlayRestoringFocus(
+      () => showDialog<IncomeAllocation>(
+        context: context,
+        barrierDismissible: true,
+        useSafeArea: false,
+        builder: (_) => IncomeAllocationDialog(data: widget.data),
+      ),
     );
     if (!mounted || allocation == null) return;
     try {
@@ -821,7 +826,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
       if (!mounted) return;
       await showDialog<void>(
         context: context,
-        barrierDismissible: false,
+        barrierDismissible: true,
         builder: (context) => AlertDialog(
           title: const Text('Could Not Save Income Allocation'),
           content: SingleChildScrollView(
@@ -959,45 +964,50 @@ class _AnalysisPageState extends State<AnalysisPage> {
   }
 
   Future<void> _showCategoryTagFilter() async {
-    final selected = await showModalBottomSheet<_CategoryTagSelection>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.75,
-        ),
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(
-                AppPageSpacing.compactGutter,
-                AppSpacing.xs,
-                AppPageSpacing.compactGutter,
-                AppSpacing.xs,
+    final selected = await openOverlayRestoringFocus(
+      () => showModalBottomSheet<_CategoryTagSelection>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (context) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.75,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(
+                  AppPageSpacing.compactGutter,
+                  AppSpacing.xs,
+                  AppPageSpacing.compactGutter,
+                  AppSpacing.xs,
+                ),
+                child: Text('Filter categories by tag'),
               ),
-              child: Text('Filter categories by tag'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.label_outline),
-              title: const Text('All tags'),
-              trailing: _categoryTagId == null ? const Icon(Icons.check) : null,
-              onTap: () =>
-                  Navigator.of(context).pop(const _CategoryTagSelection(null)),
-            ),
-            for (final tag in widget.data.visibleTags)
               ListTile(
-                leading: const Icon(Icons.local_offer_outlined),
-                title: Text(tag.name),
-                trailing: _categoryTagId == tag.id
+                leading: const Icon(Icons.label_outline),
+                title: const Text('All tags'),
+                trailing: _categoryTagId == null
                     ? const Icon(Icons.check)
                     : null,
                 onTap: () =>
-                    Navigator.of(context).pop(_CategoryTagSelection(tag.id)),
+                    Navigator.of(context)
+                        .pop(const _CategoryTagSelection(null)),
               ),
-          ],
+              for (final tag in widget.data.visibleTags)
+                ListTile(
+                  leading: const Icon(Icons.local_offer_outlined),
+                  title: Text(tag.name),
+                  trailing: _categoryTagId == tag.id
+                      ? const Icon(Icons.check)
+                      : null,
+                  onTap: () =>
+                      Navigator.of(context).pop(_CategoryTagSelection(tag.id)),
+                ),
+            ],
+          ),
         ),
       ),
     );

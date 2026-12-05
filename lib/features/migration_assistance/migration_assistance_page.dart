@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/error_dialog.dart';
+import '../../app/focus_restore.dart';
 import '../../app/formatters.dart';
 import '../../app/pages/app_pages.dart';
 import '../../app/pages/transaction_list_widgets.dart';
@@ -272,40 +273,42 @@ class _MigrationAssistancePageState extends State<MigrationAssistancePage> {
         status.isPartiallyMigrated) {
       return;
     }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: const Text('Confirm migration'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Ensure you have manually updated the opening balances and '
-                'opening dates in the Accounts sheet to account for these '
-                'historical transactions. The Accounts sheet will not be '
-                'changed by this migration.',
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                'This will insert ${status.transactionCount} transactions '
-                'below the header in the main Transactions sheet.',
-              ),
-            ],
+    final confirmed = await openOverlayRestoringFocus(
+      () => showDialog<bool>(
+        context: context,
+        barrierDismissible: true,
+        builder: (context) => AlertDialog(
+          title: const Text('Confirm migration'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Ensure you have manually updated the opening balances and '
+                  'opening dates in the Accounts sheet to account for these '
+                  'historical transactions. The Accounts sheet will not be '
+                  'changed by this migration.',
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'This will insert ${status.transactionCount} transactions '
+                  'below the header in the main Transactions sheet.',
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Continue'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Continue'),
-          ),
-        ],
       ),
     );
     if (!mounted || confirmed != true) return;
@@ -313,7 +316,7 @@ class _MigrationAssistancePageState extends State<MigrationAssistancePage> {
     if (status.datesStrictlyBeforeOldestMainTransaction == false) {
       final continueDespiteDateWarning = await showDialog<bool>(
         context: context,
-        barrierDismissible: false,
+        barrierDismissible: true,
         builder: (context) => AlertDialog(
           title: const Text('Migration date warning'),
           content: Text(
@@ -378,14 +381,16 @@ class _MigrationAssistancePageState extends State<MigrationAssistancePage> {
                 : dateComparison;
           });
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => _MigrationTransactionsSheet(
-        account: account,
-        data: data,
-        transactions: transactions,
+    await openOverlayRestoringFocus(
+      () => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (context) => _MigrationTransactionsSheet(
+          account: account,
+          data: data,
+          transactions: transactions,
+        ),
       ),
     );
   }
@@ -530,12 +535,14 @@ class _MigrationTransactionsSheet extends StatelessWidget {
                           return TransactionListRow(
                             transaction: transaction,
                             data: data,
-                            onTap: () => showModalBottomSheet<void>(
-                              context: context,
-                              showDragHandle: true,
-                              builder: (_) => TransactionDetailsSheet(
-                                transaction: transaction,
-                                data: data,
+                            onTap: () => openOverlayRestoringFocus(
+                              () => showModalBottomSheet<void>(
+                                context: context,
+                                showDragHandle: true,
+                                builder: (_) => TransactionDetailsSheet(
+                                  transaction: transaction,
+                                  data: data,
+                                ),
                               ),
                             ),
                           );

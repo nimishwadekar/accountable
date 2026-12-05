@@ -71,4 +71,29 @@ void main() {
       );
     });
   });
+
+  group('appRouteWithoutLegacyMarker', () {
+    test('drops the marker from routes saved by older versions', () {
+      expect(
+        appRouteWithoutLegacyMarker('/transactions?app=1'),
+        '/transactions',
+      );
+      expect(appRouteWithoutLegacyMarker('/?app=1'), '/');
+    });
+
+    test('keeps other query parameters', () {
+      expect(
+        appRouteWithoutLegacyMarker('/transactions?app=1&other=2'),
+        '/transactions?other=2',
+      );
+    });
+
+    test('returns marker-free routes unchanged', () {
+      expect(appRouteWithoutLegacyMarker('/analysis'), '/analysis');
+      expect(
+        appRouteWithoutLegacyMarker('/transactions?x=1'),
+        '/transactions?x=1',
+      );
+    });
+  });
 }

@@ -19,7 +19,9 @@ Future<bool> showDailyHistoryRebuildDialog({
   var succeeded = false;
   await showDialog<void>(
     context: context,
-    barrierDismissible: false,
+    // Dismissible so Escape and an outside click close the dialog; the
+    // PopScope below still blocks dismissal while the rebuild runs.
+    barrierDismissible: true,
     builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setDialogState) => PopScope(
         canPop: !rebuilding,

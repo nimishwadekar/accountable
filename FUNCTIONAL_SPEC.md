@@ -244,6 +244,17 @@ After finalization, the page reports whether every migration date is strictly ea
 
 ## Navigation and screen behavior
 
+### Browser navigation, keyboard, and focus conventions — implemented
+
+The app follows the standard web conventions for a single-page app:
+
+- Every section has a clean URL (`/transactions`, `/analysis`, …). Switching sections pushes a browser history entry; browser Back and Forward walk sections. App entries are marked in the invisible history entry state, so the address bar carries no app-internal markers (the legacy `?app=1` marker is stripped from the URL when an old bookmark is loaded).
+- Browser Back and Forward close the topmost open overlay (dialog, sheet, or the transaction entry flow) before switching sections. The press dismisses the overlay through its own graceful path — the entry flow's discard confirmation still guards unsaved input — and the section's history entry is restored so one press does not also navigate.
+- Escape and an outside click dismiss every overlay through the same graceful path as the system Back gesture: dialogs and confirmations cancel (a null result means "no"), the entry flow runs its step-by-step close with the discard confirmation, and error dialogs acknowledge. The daily-history rebuild dialog cannot be dismissed while a rebuild is running.
+- The browser tab title reflects the visible section (`Transactions — Accountable`), so tabs and history entries name the page.
+- Closing an overlay returns keyboard focus to the control that opened it; if that control no longer exists, focus is left where the framework puts it.
+- While the transaction entry flow or the income allocation editor holds unsaved input, the browser asks for confirmation before the page is discarded (refresh, close, or navigate away).
+
 ### Responsive shell — implemented
 
 - Dashboard/Overview is the initial section.

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../amount_input_formatter.dart';
 import '../../data/data.dart';
 import '../error_dialog.dart';
+import '../focus_restore.dart';
 import 'account_balance_row.dart';
 import 'app_pages.dart';
 import '../formatters.dart';
@@ -208,11 +209,13 @@ class _AssetsLiabilitiesSectionState extends State<AssetsLiabilitiesSection> {
   }
 
   Future<void> _openAddValuation() async {
-    final valuations = await showModalBottomSheet<List<DailyManualValuation>>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => _DailyValuationsForm(data: widget.data),
+    final valuations = await openOverlayRestoringFocus(
+      () => showModalBottomSheet<List<DailyManualValuation>>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (context) => _DailyValuationsForm(data: widget.data),
+      ),
     );
     if (!mounted || valuations == null || valuations.isEmpty) return;
     setState(() => _submitting = true);

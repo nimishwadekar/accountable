@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 
 import '../../app/amount_input_formatter.dart';
 import '../../app/error_dialog.dart';
+import '../../app/focus_restore.dart';
 import '../../app/pages/transaction_entry_layout.dart';
 import '../../app/pages/account_visuals.dart';
 import '../../app/theme/design_tokens.dart';
+import '../../app/unsaved_work_registry.dart';
 import '../../data/data.dart';
 
 class IncomeAllocationDialog extends StatefulWidget {
@@ -37,14 +39,20 @@ class _IncomeAllocationDialogState extends State<IncomeAllocationDialog> {
   void initState() {
     super.initState();
     _initialDraftFingerprint = _draftFingerprint;
+    UnsavedWorkRegistry.add(_hasUnsavedWork);
   }
 
   @override
   void dispose() {
+    UnsavedWorkRegistry.remove(_hasUnsavedWork);
     _name.dispose();
     _amount.dispose();
     super.dispose();
   }
+
+  /// Whether the draft has been edited since the dialog opened; consulted
+  /// synchronously when the browser is about to discard the page.
+  bool _hasUnsavedWork() => _draftFingerprint != _initialDraftFingerprint;
 
   @override
   Widget build(BuildContext context) {
@@ -335,23 +343,25 @@ class _IncomeAllocationDialogState extends State<IncomeAllocationDialog> {
     if (_draftFingerprint != _initialDraftFingerprint) {
       setState(() => _closing = true);
       final discard =
-          await showDialog<bool>(
-            context: context,
-            barrierDismissible: false,
-            builder: (context) => AlertDialog(
-              scrollable: true,
-              title: const Text('Discard changes?'),
-              content: const Text('Your allocation has not been saved.'),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(false),
-                  child: const Text('Keep editing'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.of(context).pop(true),
-                  child: const Text('Discard'),
-                ),
-              ],
+          await openOverlayRestoringFocus(
+            () => showDialog<bool>(
+              context: context,
+              barrierDismissible: true,
+              builder: (context) => AlertDialog(
+                scrollable: true,
+                title: const Text('Discard changes?'),
+                content: const Text('Your allocation has not been saved.'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: const Text('Keep editing'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.of(context).pop(true),
+                    child: const Text('Discard'),
+                  ),
+                ],
+              ),
             ),
           ) ??
           false;

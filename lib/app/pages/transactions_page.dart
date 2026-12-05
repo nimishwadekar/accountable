@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/data.dart';
 import '../error_dialog.dart';
+import '../focus_restore.dart';
 import '../formatters.dart';
 import '../theme/design_tokens.dart';
 import 'transaction_form.dart';
@@ -294,9 +295,12 @@ class _TransactionsPageState extends State<TransactionsPage> {
   }
 
   Future<T?> _showTransactionDialog<T>(Widget child) {
+    // Dismissible so Escape and an outside click close the flow through the
+    // same graceful path as the system Back gesture (the flow's PopScope
+    // routes maybePop through its close/discard-confirmation logic).
     return showDialog<T>(
       context: context,
-      barrierDismissible: false,
+      barrierDismissible: true,
       useSafeArea: false,
       builder: (_) => LayoutBuilder(
         builder: (context, constraints) {
@@ -349,11 +353,13 @@ class _TransactionsPageState extends State<TransactionsPage> {
   }
 
   Future<void> _openAddTransactionFlow() async {
-    final result = await _showTransactionDialog<Object>(
-      TransactionEntryFlowDialog(
-        data: widget.data,
-        onTemplateUpdated: widget.onTemplateUpdated,
-        allowTemplateManagement: widget.allowTemplateManagement,
+    final result = await openOverlayRestoringFocus(
+      () => _showTransactionDialog<Object>(
+        TransactionEntryFlowDialog(
+          data: widget.data,
+          onTemplateUpdated: widget.onTemplateUpdated,
+          allowTemplateManagement: widget.allowTemplateManagement,
+        ),
       ),
     );
     if (!mounted || result == null) return;
@@ -671,18 +677,20 @@ class _TransactionsPageState extends State<TransactionsPage> {
   }
 
   Future<void> _openFilterSheet() async {
-    final filters = await showModalBottomSheet<_TransactionFilters>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => _TransactionFilterSheet(
-        data: widget.data,
-        initialFilters: _TransactionFilters(
-          transactionType: _transactionType,
-          accountId: _accountId,
-          categoryId: _categoryId,
-          tagId: _tagId,
-          dateRange: _dateRange,
+    final filters = await openOverlayRestoringFocus(
+      () => showModalBottomSheet<_TransactionFilters>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (context) => _TransactionFilterSheet(
+          data: widget.data,
+          initialFilters: _TransactionFilters(
+            transactionType: _transactionType,
+            accountId: _accountId,
+            categoryId: _categoryId,
+            tagId: _tagId,
+            dateRange: _dateRange,
+          ),
         ),
       ),
     );
@@ -748,23 +756,25 @@ class _TransactionsPageState extends State<TransactionsPage> {
   }
 
   void _showTransactionDetails(Transaction transaction) {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => LayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.maxWidth < AppBreakpoints.compact
-              ? constraints.maxWidth
-              : 560.0;
-          return SizedBox(
-            width: width,
-            child: TransactionDetailsSheet(
-              transaction: transaction,
-              data: widget.data,
-            ),
-          );
-        },
+    openOverlayRestoringFocus(
+      () => showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (context) => LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth < AppBreakpoints.compact
+                ? constraints.maxWidth
+                : 560.0;
+            return SizedBox(
+              width: width,
+              child: TransactionDetailsSheet(
+                transaction: transaction,
+                data: widget.data,
+              ),
+            );
+          },
+        ),
       ),
     );
   }

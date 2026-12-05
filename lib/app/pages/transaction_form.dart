@@ -7,6 +7,7 @@ import '../error_dialog.dart';
 import '../../data/data.dart';
 import '../formatters.dart';
 import '../theme/design_tokens.dart';
+import '../unsaved_work_registry.dart';
 import 'transaction_entry_layout.dart';
 import 'transaction_form_selectors.dart';
 import 'account_visuals.dart';
@@ -1471,6 +1472,22 @@ class _TransactionEntryFlowDialogState
   bool _allowPop = false;
 
   @override
+  void initState() {
+    super.initState();
+    UnsavedWorkRegistry.add(_hasUnsavedWork);
+  }
+
+  @override
+  void dispose() {
+    UnsavedWorkRegistry.remove(_hasUnsavedWork);
+    super.dispose();
+  }
+
+  /// Whether the open form holds input that has not been added yet; consulted
+  /// synchronously when the browser is about to discard the page.
+  bool _hasUnsavedWork() => _formKey.currentState?.hasUnsavedChanges ?? false;
+
+  @override
   Widget build(BuildContext context) {
     final choice = _choice;
     final type = _type;
@@ -1569,7 +1586,7 @@ class _TransactionEntryFlowDialogState
   Future<bool> _confirmDiscard() async =>
       await showDialog<bool>(
         context: context,
-        barrierDismissible: false,
+        barrierDismissible: true,
         builder: (context) => AlertDialog(
           scrollable: true,
           title: const Text('Discard changes?'),

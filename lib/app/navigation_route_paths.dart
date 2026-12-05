@@ -48,3 +48,15 @@ String appRouteFromDocumentPath(
   if (!path.startsWith('/')) path = '/$path';
   return '$path$search';
 }
+
+/// Drops the legacy `app=1` query marker from a route, so a bookmark saved
+/// while that marker was still part of the URL settles on the clean route
+/// once the app replaces its initial history entry.
+String appRouteWithoutLegacyMarker(String route) {
+  final uri = Uri.parse(route);
+  if (!uri.queryParameters.containsKey('app')) return route;
+  final parameters = Map<String, String>.of(uri.queryParameters)..remove('app');
+  return parameters.isEmpty
+      ? uri.path
+      : uri.replace(queryParameters: parameters).toString();
+}

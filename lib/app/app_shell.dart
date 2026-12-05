@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../data/data.dart';
 import 'daily_history_rebuild_dialog.dart';
+import 'document_title.dart';
+import 'focus_restore.dart';
 import 'pages/app_pages.dart';
 import 'pages/assets_liabilities_page.dart';
 import 'pages/transactions_page.dart';
@@ -125,7 +127,7 @@ class _AppShellState extends State<AppShell> {
 
   late Future<AppDataSnapshot> _snapshotFuture;
   late final NavigationHistory _navigationHistory;
-  StreamSubscription<String>? _navigationSubscription;
+  StreamSubscription<NavigationChange>? _navigationSubscription;
   AppSection _selectedSection = AppSection.transactions;
   final Set<AppSection> _visitedSections = {};
   Set<String> _pendingAchievementIds = {};
@@ -142,36 +144,44 @@ class _AppShellState extends State<AppShell> {
         ? AppSection.transactions
         : _sectionFromPath(_navigationHistory.currentPath);
     _visitedSections.add(_selectedSection);
-    // Mark the authenticated app entry so Back cannot return to pre-auth UI.
-    _navigationHistory.replace(
-      _navigationHistory.authenticatedPath(_navigationHistory.currentPath),
-    );
-    _navigationSubscription = _navigationHistory.changes.listen((path) {
+    _updateDocumentTitle();
+    // The initial history entry is marked as the app's own (with an
+    // invisible state marker) while the multi-entry history is set up, so
+    // Back cannot step to a pre-app entry.
+    _navigationSubscription = _navigationHistory.changes.listen((change) {
       if (!mounted) return;
-      if (!_navigationHistory.isAuthenticatedPath(path)) {
+      // Browser Back and Forward close the topmost overlay before switching
+      // pages. The section's history entry is pushed back so the press
+      // dismisses the overlay without also navigating.
+      final navigator = Navigator.of(context, rootNavigator: true);
+      if (navigator.canPop()) {
+        _navigationHistory.push(_pathForSection(_selectedSection));
+        navigator.maybePop();
+        return;
+      }
+      if (!change.isAppEntry) {
+        // The browser stepped to an entry from before the app's first one;
+        // return to the transactions section rather than leaving the app.
         const fallback = AppSection.transactions;
         _visitedSections.add(fallback);
         setState(() => _selectedSection = fallback);
-        _navigationHistory.replace(
-          _navigationHistory.authenticatedPath(_pathForSection(fallback)),
-        );
+        _updateDocumentTitle();
+        _navigationHistory.replace(_pathForSection(fallback));
         return;
       }
-      final section = _sectionFromPath(path);
+      final section = _sectionFromPath(change.path);
       if (widget.restrictedStartup && section != AppSection.transactions) {
         setState(() {
           _visitedSections.add(AppSection.transactions);
           _selectedSection = AppSection.transactions;
         });
-        _navigationHistory.replace(
-          _navigationHistory.authenticatedPath(
-            _pathForSection(AppSection.transactions),
-          ),
-        );
+        _updateDocumentTitle();
+        _navigationHistory.replace(_pathForSection(AppSection.transactions));
         return;
       }
       _visitedSections.add(section);
       setState(() => _selectedSection = section);
+      _updateDocumentTitle();
     });
     _snapshotFuture = _loadSnapshotAndUpdateMilestones();
   }
@@ -186,15 +196,13 @@ class _AppShellState extends State<AppShell> {
       _snapshotFuture = _loadSnapshotAndUpdateMilestones();
       if (oldWidget.restrictedStartup && !widget.restrictedStartup) {
         _selectedSection = AppSection.transactions;
-        _navigationHistory.push(
-          _navigationHistory.authenticatedPath(
-            _pathForSection(AppSection.transactions),
-          ),
-        );
+        _updateDocumentTitle();
+        _navigationHistory.push(_pathForSection(AppSection.transactions));
       } else {
         _selectedSection = widget.restrictedStartup
             ? AppSection.transactions
             : _sectionFromPath(_navigationHistory.currentPath);
+        _updateDocumentTitle();
       }
     }
   }
@@ -471,16 +479,18 @@ class _AppShellState extends State<AppShell> {
     final sections = showAllSections
         ? _navigationSections
         : _navigationSections.skip(_compactPrimarySections.length).toList();
-    final section = await showModalBottomSheet<AppSection>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => _MoreNavigationSheet(
-        title: showAllSections ? 'Navigate' : 'More destinations',
-        sections: sections,
-        selectedSection: _selectedSection,
-        pendingMilestone: _pendingAchievementIds.isNotEmpty,
+    final section = await openOverlayRestoringFocus(
+      () => showModalBottomSheet<AppSection>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (context) => _MoreNavigationSheet(
+          title: showAllSections ? 'Navigate' : 'More destinations',
+          sections: sections,
+          selectedSection: _selectedSection,
+          pendingMilestone: _pendingAchievementIds.isNotEmpty,
+        ),
       ),
     );
     if (section != null && mounted) _selectSectionValue(section);
@@ -636,9 +646,14 @@ class _AppShellState extends State<AppShell> {
     if (section == _selectedSection) return;
     _visitedSections.add(section);
     setState(() => _selectedSection = section);
-    _navigationHistory.push(
-      _navigationHistory.authenticatedPath(_pathForSection(section)),
-    );
+    _updateDocumentTitle();
+    _navigationHistory.push(_pathForSection(section));
+  }
+
+  /// Keeps the browser tab title in sync with the visible section so tabs,
+  /// history entries, and screen readers name the page the user is on.
+  void _updateDocumentTitle() {
+    setDocumentTitle('${_selectedSection.label} — Accountable');
   }
 
   AppSection _sectionFromPath(String path) {

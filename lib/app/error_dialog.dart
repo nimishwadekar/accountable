@@ -2,15 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-/// Displays an error until the user explicitly acknowledges it.
+import 'focus_restore.dart';
+
+/// Displays an error until the user acknowledges it — via the OK button,
+/// Escape, or an outside click, which all close the dialog.
 void showPersistentErrorDialog(BuildContext context, String message) {
   unawaited(
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => PopScope(
-        canPop: false,
-        child: AlertDialog(
+    openOverlayRestoringFocus(
+      () => showDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        builder: (dialogContext) => AlertDialog(
           title: const Text('Something went wrong'),
           content: SingleChildScrollView(child: SelectableText(message)),
           actions: [
