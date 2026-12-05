@@ -656,31 +656,17 @@ class _AppShellState extends State<AppShell> {
     };
   }
 
-  String _pathForSection(AppSection section) {
-    final currentPath = _navigationHistory.currentPath;
-    final segments = Uri.parse(currentPath).pathSegments;
-    final knownSection = const {
-      'transactions',
-      'analysis',
-      'milestones',
-      'accounts',
-      'settings',
-      'migration-assistance',
-    }.contains(segments.isEmpty ? null : segments.last);
-    final baseSegments = knownSection && segments.isNotEmpty
-        ? segments.sublist(0, segments.length - 1)
-        : segments;
-    final base = baseSegments.isEmpty ? '' : '/${baseSegments.join('/')}';
-    final suffix = switch (section) {
-      AppSection.transactions => '/transactions',
-      AppSection.analysis => '/analysis',
-      AppSection.milestones => '/milestones',
-      AppSection.accounts => '/accounts',
-      AppSection.settings => '/settings',
-      AppSection.migrationAssistance => '/migration-assistance',
-    };
-    return base.isEmpty ? (suffix.isEmpty ? '/' : suffix) : '$base$suffix';
-  }
+  /// The app route for a section. Routes are base-relative (`/transactions`);
+  /// the engine prepends the deployment's base path (`/accountable`) itself
+  /// when pushing to the browser history.
+  String _pathForSection(AppSection section) => switch (section) {
+    AppSection.transactions => '/transactions',
+    AppSection.analysis => '/analysis',
+    AppSection.milestones => '/milestones',
+    AppSection.accounts => '/accounts',
+    AppSection.settings => '/settings',
+    AppSection.migrationAssistance => '/migration-assistance',
+  };
 
   void _reload() {
     setState(() {
