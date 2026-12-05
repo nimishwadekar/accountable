@@ -66,6 +66,7 @@ class AppShell extends StatefulWidget {
     super.key,
     required this.dataRepository,
     this.restrictedStartup = false,
+    this.backgroundSyncing = false,
     this.startupConnectionAction,
     this.startupError,
     this.onRetryOutbox,
@@ -84,6 +85,11 @@ class AppShell extends StatefulWidget {
 
   final AppDataRepository dataRepository;
   final bool restrictedStartup;
+
+  /// Whether a background Sheets sync is in progress while cached data is
+  /// shown. Drives the same top progress bar and "Syncing…" indicator the
+  /// swipe-down refresh shows.
+  final bool backgroundSyncing;
   final Widget? startupConnectionAction;
   final String? startupError;
   final Future<void> Function()? onRetryOutbox;
@@ -503,6 +509,7 @@ class _AppShellState extends State<AppShell> {
       return const AppLoadingPage();
     }
     final sections = _navigationSections;
+    final syncing = refreshing || widget.backgroundSyncing;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -518,12 +525,34 @@ class _AppShellState extends State<AppShell> {
               ),
           ],
         ),
-        if (refreshing)
-          const Positioned(
+        if (syncing)
+          Positioned(
             top: 0,
             left: 0,
             right: 0,
-            child: IgnorePointer(child: LinearProgressIndicator()),
+            child: IgnorePointer(
+              child: ColoredBox(
+                color: Theme.of(context).colorScheme.surface
+                    .withValues(alpha: 0.9),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(0, 0, AppSpacing.md, 0),
+                  child: SizedBox(
+                    height: 20,
+                    child: Row(
+                      children: [
+                        const Expanded(child: LinearProgressIndicator()),
+                        const SizedBox(width: AppSpacing.sm),
+                        Text(
+                          'Syncing…',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: AppColors.navy),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
       ],
     );

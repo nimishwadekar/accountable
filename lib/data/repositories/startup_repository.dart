@@ -10,11 +10,17 @@ class StartupDataRepository implements AppDataRepository {
     required this.snapshot,
     required this.outbox,
     this.writeCoordinator = const TransactionWriteCoordinator(),
+    this.hasFullLedger = false,
   });
 
   AppDataSnapshot snapshot;
   final TransactionOutboxStore outbox;
   final TransactionWriteCoordinator writeCoordinator;
+
+  /// Whether [snapshot] carries the complete transaction ledger and daily
+  /// history (the full cached dataset), so writes can be validated against
+  /// the full account lifetimes the way the online repository does.
+  final bool hasFullLedger;
 
   @override
   Future<AppDataSnapshot> load() async => snapshot;
@@ -29,12 +35,10 @@ class StartupDataRepository implements AppDataRepository {
   @override
   Future<AppDataSnapshot> addTransactions(List<Transaction> transactions) =>
       writeCoordinator.run(() async {
-        // The form snapshot doesn't contain the ledger. The synced repository
-        // checks closing balances against the full history before upload.
         final errors = validateTransactionsForWrite(
           transactions,
           snapshot,
-          hasFullLedger: false,
+          hasFullLedger: hasFullLedger,
         );
         if (errors.isNotEmpty) throw StateError(errors.join(' '));
         final batchId = 'startup-${DateTime.now().microsecondsSinceEpoch}';

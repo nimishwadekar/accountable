@@ -56,6 +56,8 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
   StartupDataRepository? _startupRepository;
   final FormSnapshotStore _formSnapshotStore =
       SharedPreferencesFormSnapshotStore();
+  final DataSnapshotStore _dataSnapshotStore =
+      SharedPreferencesDataSnapshotStore();
   final TransactionOutboxStore _outboxStore =
       SharedPreferencesTransactionOutboxStore();
   Future<AppDataSnapshot> Function()? _rebuildDailyTables;
@@ -155,6 +157,7 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       return AppShell(
         dataRepository: _startupRepository!,
         restrictedStartup: true,
+        backgroundSyncing: backgroundSignIn,
         startupConnectionAction: _transactionFormActive || backgroundSignIn
             ? null
             : _state == _GateState.awaitingSheetsConsent
@@ -376,9 +379,26 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
   Future<void> _loadCachedStartupData() async {
     final generation = _connectionGeneration;
     try {
-      final cached = await _formSnapshotStore.read();
-      if (cached == null || !mounted) return;
-      final cachedData = cached.toDataSnapshot();
+      // Prefer the full cached dataset: it paints the entire app — ledger,
+      // daily history, everything — instantly while Sheets syncs. The form
+      // snapshot remains the fallback for a first launch or a cache that no
+      // longer parses.
+      AppDataSnapshot? cachedData;
+      var hasFullLedger = false;
+      final record = await _dataSnapshotStore.read();
+      if (record != null) {
+        try {
+          cachedData = record.toDataSnapshot();
+          hasFullLedger = true;
+          _logTiming('loaded full cached dataset');
+        } catch (error) {
+          if (kDebugMode) {
+            debugPrint('[Accountable startup cache] $error');
+          }
+        }
+      }
+      cachedData ??= (await _formSnapshotStore.read())?.toDataSnapshot();
+      if (cachedData == null || !mounted) return;
       final pending = await _outboxStore.read();
       final pendingTransactions = [
         for (final item in pending) item.transaction,
@@ -392,6 +412,7 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
         _startupRepository = StartupDataRepository(
           snapshot: startupData,
           outbox: _outboxStore,
+          hasFullLedger: hasFullLedger,
         );
       });
     } catch (error) {
@@ -585,6 +606,12 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
               await _formSnapshotStore.write(
                 FormSnapshot.fromData(reconciledData, dataSource: 'sheets'),
               );
+              await _dataSnapshotStore.write(
+                DataSnapshotRecord.fromData(
+                  reconciledData,
+                  dataSource: 'sheets',
+                ),
+              );
               return reconciledData;
             } finally {
               maintenance.close();
@@ -594,6 +621,9 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
         final latestData = await repository.reload();
         await _formSnapshotStore.write(
           FormSnapshot.fromData(latestData, dataSource: 'sheets'),
+        );
+        await _dataSnapshotStore.write(
+          DataSnapshotRecord.fromData(latestData, dataSource: 'sheets'),
         );
       });
       _logTiming('loading initial Sheets snapshot');
@@ -797,6 +827,9 @@ class _GoogleSheetsGateState extends State<GoogleSheetsGate> {
       if (reconcile == null) {
         await _formSnapshotStore.write(
           FormSnapshot.fromData(data, dataSource: 'sheets'),
+        );
+        await _dataSnapshotStore.write(
+          DataSnapshotRecord.fromData(data, dataSource: 'sheets'),
         );
       }
       if (!_isCurrentConnection(generation) || _transactionFormActive) {

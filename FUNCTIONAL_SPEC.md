@@ -649,17 +649,29 @@ It will not persist Transactions, TransactionsToMigrate, daily tables, manual va
 
 The snapshot is stored in browser storage under a separate versioned record and is atomically overwritten after every successful synchronization with the active data source. It includes `schema_version`, `saved_at`, and `data_source` metadata. Access tokens live only in the separate, short-lived persisted auth session described above.
 
+### Cached full dataset — implemented
+
+After every successful Sheets synchronization (startup sync, swipe-down refresh, outbox flush, and form-snapshot refreshes), the app also persists the **complete** runtime dataset — every table including Transactions, the three daily tables, manual valuations, income allocations, achievements, and metadata — as CSV strings under a versioned browser-storage record (`accountable.data_snapshot.v1`). The row formats are exactly the ones the Sheets write paths produce, and parsing back goes through the same model parsers the CSV data source uses, so a cached round trip is equivalent to a fresh read; a test asserts the canonical round trip reproduces the identical tables.
+
+On startup the app prefers the cached full dataset: it paints the app instantly with the complete ledger and daily history while authentication and the Sheets sync continue in the background. A cache that no longer parses (corrupt, outdated schema) falls back to the form snapshot, and a first launch with no cache keeps today's form-only startup. Because the cached startup repository carries the full ledger, transactions entered during the sync window are validated against complete account lifetimes — including the closing-balance rule — before being queued, matching the online validation exactly.
+
+### Background sync indicator — implemented
+
+Whenever data is being loaded from Sheets, the app shows a thin indeterminate progress bar across the top of the content with a small "Syncing…" indicator beside it. This covers both the background sync at startup (while cached data is displayed) and the swipe-down refresh, which previously showed the bar alone.
+
 ### Restricted startup mode
 
 The normal responsive shell remains visible while initialization is pending:
 
 - The same navigation destinations remain visible but disabled.
 - Page layouts and headings remain structurally present.
-- Each page shows loading indicators instead of financial data.
+- With a cached full dataset the transactions page shows the complete ledger immediately; without one, each page shows loading indicators instead of financial data.
 - The only active app action is `Add Transaction`.
-- Cached form data supplies account/category/tag/template selectors when available.
-- If no cached form snapshot exists, the transaction form waits for the required tables.
+- Cached data supplies account/category/tag/template selectors when available.
+- If no cached snapshot exists, the transaction form waits for the required tables.
 - Only transactions entered during this period may appear in the temporary pending list.
+
+While the background sync runs, the top progress bar and "Syncing…" indicator are shown over the cached content; if sign-in or authorization needs attention, they are hidden in favor of the corresponding call to action.
 
 ### Pending transaction outbox
 
