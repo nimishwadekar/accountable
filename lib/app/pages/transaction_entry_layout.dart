@@ -8,11 +8,13 @@ class TransactionEntryHeader extends StatelessWidget {
     required this.title,
     required this.onClose,
     this.onBack,
+    this.onDelete,
   });
 
   final String title;
   final VoidCallback onClose;
   final VoidCallback? onBack;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -39,6 +41,15 @@ class TransactionEntryHeader extends StatelessWidget {
               style: Theme.of(context).textTheme.titleLarge,
             ),
           ),
+          if (onDelete != null)
+            IconButton(
+              tooltip: 'Delete',
+              onPressed: onDelete,
+              style: IconButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              icon: const Icon(Icons.delete_outline),
+            ),
           IconButton(
             tooltip: 'Close',
             onPressed: onClose,

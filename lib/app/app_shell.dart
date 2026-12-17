@@ -588,6 +588,12 @@ class _AppShellState extends State<AppShell> {
         onTransactionsAdded: _handleTransactionsAdded,
         onTemplateAdded: _handleTemplateAdded,
         onTemplateUpdated: _updateTemplate,
+        onTransactionEdited: widget.restrictedStartup
+            ? null
+            : _handleTransactionEdited,
+        onTransactionDeleted: widget.restrictedStartup
+            ? null
+            : _handleTransactionDeleted,
         allowTemplateManagement: !widget.restrictedStartup,
         restrictedStartup: widget.restrictedStartup,
         startupConnectionAction: widget.startupConnectionAction,
@@ -883,6 +889,82 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  Future<void> _handleTransactionEdited(
+    Transaction original,
+    Transaction updated,
+  ) async {
+    var saved = false;
+    try {
+      // The write path re-reads nothing: updateTransaction validates against
+      // the session snapshot, rewrites the one row in place, and adopts the
+      // edit locally.
+      final savedSnapshot = await _writeCoordinator.run(
+        () => widget.dataRepository.updateTransaction(updated),
+      );
+      saved = true;
+      final reconcile = widget.onReconcileDailyTables;
+      final finalSnapshot = reconcile == null
+          ? savedSnapshot
+          : await reconcile(
+              repairHistory: needsHistoryRepairForEdit(
+                savedSnapshot,
+                original,
+                updated,
+              ),
+            );
+      if (!mounted) return;
+      setState(() {
+        _snapshotFuture = _observeMilestoneState(
+          Future<AppDataSnapshot>.value(finalSnapshot),
+        );
+      });
+    } catch (error) {
+      if (error is TransactionSavedHistoryRepairException) rethrow;
+      if (saved && widget.onReconcileDailyTables != null) {
+        throw TransactionSavedHistoryRepairException(error);
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _handleTransactionDeleted(Transaction transaction) async {
+    var saved = false;
+    try {
+      final savedSnapshot = await _writeCoordinator.run(
+        () => widget.dataRepository.deleteTransactions([transaction.id]),
+      );
+      saved = true;
+      if (savedSnapshot.transactions.isEmpty) {
+        // The reconcile pass early-returns on an empty ledger and would
+        // leave stale derived rows behind; the rebuild pass rewrites the
+        // daily tables for exactly this case. It updates the snapshot
+        // future itself.
+        await _rebuildAndReloadDailyTables();
+        return;
+      }
+      final reconcile = widget.onReconcileDailyTables;
+      final finalSnapshot = reconcile == null
+          ? savedSnapshot
+          : await reconcile(
+              repairHistory: _needsHistoryRepair(savedSnapshot, [transaction]),
+            );
+      if (!mounted) return;
+      setState(() {
+        _snapshotFuture = _observeMilestoneState(
+          Future<AppDataSnapshot>.value(finalSnapshot),
+        );
+      });
+    } catch (error) {
+      if (error is TransactionSavedHistoryRepairException) rethrow;
+      if (saved &&
+          (widget.onReconcileDailyTables != null ||
+              widget.onRebuildDailyTables != null)) {
+        throw TransactionSavedHistoryRepairException(error);
+      }
+      rethrow;
+    }
+  }
+
   /// A write dated within the processed range changes derived rows that
   /// already exist, which only the full reconcile pass can correct. Anything
   /// newer is covered by the next catch-up.
@@ -931,6 +1013,22 @@ class _AppShellState extends State<AppShell> {
       rethrow;
     }
   }
+}
+
+/// Whether an edit that replaced [original] with [updated] needs the full
+/// history repair pass. An edit can affect derived history at both the old
+/// and the new date — rows at the old date are stale, and rows at the new
+/// date must reflect the new values — so repair when either falls within
+/// the processed range.
+bool needsHistoryRepairForEdit(
+  AppDataSnapshot snapshot,
+  Transaction original,
+  Transaction updated,
+) {
+  final checkpoint = snapshot.dailyProcessedThrough;
+  if (checkpoint == null) return true;
+  return !original.date.isAfter(checkpoint) ||
+      !updated.date.isAfter(checkpoint);
 }
 
 class _MoreNavigationSheet extends StatelessWidget {

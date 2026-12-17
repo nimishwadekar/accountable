@@ -688,10 +688,14 @@ class TransactionDetailsSheet extends StatelessWidget {
     super.key,
     required this.transaction,
     required this.data,
+    this.onEdit,
+    this.onDelete,
   });
 
   final Transaction transaction;
   final AppDataSnapshot data;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -756,6 +760,36 @@ class TransactionDetailsSheet extends StatelessWidget {
                     '+',
                   ),
                 ),
+              if (onEdit != null || onDelete != null) ...[
+                const SizedBox(height: AppSpacing.md),
+                Row(
+                  children: [
+                    if (onEdit != null)
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: onEdit,
+                          icon: const Icon(Icons.edit_outlined),
+                          label: const Text('Edit'),
+                        ),
+                      ),
+                    if (onEdit != null && onDelete != null)
+                      const SizedBox(width: AppSpacing.sm),
+                    if (onDelete != null)
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: onDelete,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Theme.of(context)
+                                .colorScheme
+                                .error,
+                          ),
+                          icon: const Icon(Icons.delete_outline),
+                          label: const Text('Delete'),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),

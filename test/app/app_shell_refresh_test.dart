@@ -118,6 +118,14 @@ class _RefreshRepository implements AppDataRepository {
       );
 
   @override
+  Future<AppDataSnapshot> updateTransaction(Transaction transaction) =>
+      Future.value(snapshot);
+
+  @override
+  Future<AppDataSnapshot> deleteTransactions(List<String> transactionIds) =>
+      Future.value(snapshot);
+
+  @override
   Future<AppDataSnapshot> addManualValuation(DailyManualValuation valuation) =>
       addManualValuations([valuation]);
 

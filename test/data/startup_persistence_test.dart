@@ -599,6 +599,14 @@ void main() {
         () => repository.updateAchievementEarned('ACH001', earned: true),
         throwsStateError,
       );
+      expect(
+        () => repository.updateTransaction(base.transactions.first),
+        throwsStateError,
+      );
+      expect(
+        () => repository.deleteTransactions([base.transactions.first.id]),
+        throwsStateError,
+      );
     },
   );
 

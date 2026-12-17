@@ -1137,7 +1137,286 @@ void main() {
       );
     },
   );
+
+  test(
+    'updates a transaction row in place without re-reading the sheet',
+    () async {
+      final tables = await _fixtureTables();
+      final client = _FakeSheetsClient(tables);
+      final repository = GoogleSheetsAppDataRepository(client);
+      final loaded = await repository.load();
+      final original = loaded.transactionsById['e2f4409d']!;
+      final edited = Transaction(
+        id: original.id,
+        createdAt: original.createdAt,
+        date: original.date,
+        type: TransactionType.reimbursement,
+        sourceAmount: null,
+        sourceAccountId: null,
+        destinationAmount: Money.fromMajorUnits(
+          value: '12',
+          currency: loaded.currenciesById['USD']!,
+        ),
+        destinationAccountId: 'chase_checking',
+        categoryId: 'food_drink',
+        tagId: 'boston',
+        description: 'reimbur edited',
+      );
+
+      final updated = await repository.updateTransaction(edited);
+
+      expect(
+        updated.transactionsById['e2f4409d']!.description,
+        'reimbur edited',
+      );
+      expect(
+        updated.transactionsById['e2f4409d']!.destinationAmount!.minorUnits,
+        1200,
+      );
+      expect(
+        updated.transactionsById['e2f4409d']!.createdAt,
+        original.createdAt,
+        reason: 'Edits must preserve created_at so ledger order is stable.',
+      );
+      // The row was rewritten in place: e2f4409d is the last of 8 rows, so
+      // sheet row 9, and the table did not grow.
+      expect(tables[GoogleSheetsRanges.transactions]!.length, 9);
+      expect(tables[GoogleSheetsRanges.transactions]![8][2], 'reimbur edited');
+      expect(tables[GoogleSheetsRanges.transactions]![8][7], '12');
+    },
+  );
+
+  test('an edit that changed nothing performs no write', () async {
+    final tables = await _fixtureTables();
+    final client = _FakeSheetsClient(tables);
+    final repository = GoogleSheetsAppDataRepository(client);
+    final loaded = await repository.load();
+
+    final result = await repository.updateTransaction(
+      loaded.transactionsById['t001']!,
+    );
+
+    expect(result, same(loaded));
+    expect(client.valueRangeUpdateCount, 0);
+    expect(client.deletedRowIndexes, isEmpty);
+  });
+
+  test('edits validate against the mutated ledger', () async {
+    final tables = await _fixtureTables();
+    final client = _FakeSheetsClient(tables);
+    final repository = GoogleSheetsAppDataRepository(client);
+    final loaded = await repository.load();
+    // sbi_nro closes 2026-10-11 at a zero balance; changing this expense
+    // unbalances the closing day, exactly as adding a new one would.
+    final original = loaded.transactionsById['a6f8df34']!;
+    final edited = Transaction(
+      id: original.id,
+      createdAt: original.createdAt,
+      date: original.date,
+      type: TransactionType.expense,
+      sourceAmount: Money.fromMajorUnits(
+        value: '3000',
+        currency: loaded.currenciesById['INR']!,
+      ),
+      sourceAccountId: 'sbi_nro',
+      destinationAmount: null,
+      destinationAccountId: null,
+      categoryId: original.categoryId,
+      tagId: original.tagId,
+      description: original.description,
+    );
+
+    await expectLater(
+      repository.updateTransaction(edited),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.toString(),
+          'message',
+          contains('sbi_nro'),
+        ),
+      ),
+    );
+    expect(client.valueRangeUpdateCount, 0);
+    expect(client.deletedRowIndexes, isEmpty);
+  });
+
+  test(
+    'edits reject unknown transactions and dates outside account lifetime',
+    () async {
+      final tables = await _fixtureTables();
+      final client = _FakeSheetsClient(tables);
+      final repository = GoogleSheetsAppDataRepository(client);
+      final loaded = await repository.load();
+      final original = loaded.transactionsById['e2f4409d']!;
+
+      final unknown = Transaction(
+        id: 'missing',
+        createdAt: original.createdAt,
+        date: original.date,
+        type: original.type,
+        sourceAmount: null,
+        sourceAccountId: null,
+        destinationAmount: original.destinationAmount,
+        destinationAccountId: original.destinationAccountId,
+        categoryId: original.categoryId,
+        tagId: original.tagId,
+        description: original.description,
+      );
+      await expectLater(
+        repository.updateTransaction(unknown),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.toString(),
+            'message',
+            contains('does not exist'),
+          ),
+        ),
+      );
+
+      final beforeOpening = Transaction(
+        id: original.id,
+        createdAt: original.createdAt,
+        date: DateTime.utc(2026, 9, 30),
+        type: original.type,
+        sourceAmount: null,
+        sourceAccountId: null,
+        destinationAmount: original.destinationAmount,
+        destinationAccountId: original.destinationAccountId,
+        categoryId: original.categoryId,
+        tagId: original.tagId,
+        description: original.description,
+      );
+      await expectLater(
+        repository.updateTransaction(beforeOpening),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.toString(),
+            'message',
+            contains('lifetime'),
+          ),
+        ),
+      );
+      expect(client.valueRangeUpdateCount, 0);
+    },
+  );
+
+  test('edits report a transaction removed from the sheet directly', () async {
+    final tables = await _fixtureTables();
+    final client = _FakeSheetsClient(tables);
+    final repository = GoogleSheetsAppDataRepository(client);
+    final loaded = await repository.load();
+    final original = loaded.transactionsById['e2f4409d']!;
+    // The snapshot still knows the row, but it was deleted in Sheets.
+    tables[GoogleSheetsRanges.transactions]!.removeAt(8);
+
+    await expectLater(
+      repository.updateTransaction(
+        _withDescription(original, 'gone from the sheet'),
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.toString(),
+          'message',
+          contains('not in the Transactions sheet'),
+        ),
+      ),
+    );
+  });
+
+  test('deletes transaction rows so the rows below move up', () async {
+    final tables = await _fixtureTables();
+    final client = _FakeSheetsClient(tables);
+    final repository = GoogleSheetsAppDataRepository(client);
+    final loaded = await repository.load();
+    expect(loaded.transactions, hasLength(8));
+
+    final updated = await repository.deleteTransactions(['t001', 'ba3ed0e6']);
+
+    expect(updated.transactions, hasLength(6));
+    expect(updated.transactionsById.containsKey('t001'), isFalse);
+    // The former third data row is now the first: rows moved up.
+    expect(tables[GoogleSheetsRanges.transactions]![1][0], 'b21221b5');
+    expect(client.deletedRowIndexes, [2, 3]);
+  });
+
+  test('deletes validate against the remaining ledger', () async {
+    final tables = await _fixtureTables();
+    final client = _FakeSheetsClient(tables);
+    final repository = GoogleSheetsAppDataRepository(client);
+    await repository.load();
+    // sbi_nro closes at zero; removing either of its expenses unbalances it.
+    await expectLater(
+      repository.deleteTransactions(['a6f8df34']),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.toString(),
+          'message',
+          contains('sbi_nro'),
+        ),
+      ),
+    );
+    expect(client.deletedRowIndexes, isEmpty);
+  });
+
+  test('delete failures surface when the sheet does not confirm', () async {
+    final tables = await _fixtureTables();
+    final client = _FakeSheetsClient(tables)..ignoreDeletes = true;
+    final repository = GoogleSheetsAppDataRepository(client);
+    await repository.load();
+
+    await expectLater(
+      repository.deleteTransactions(['t001']),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.toString(),
+          'message',
+          contains('did not confirm'),
+        ),
+      ),
+    );
+  });
+
+  test('deleting every transaction leaves an empty ledger', () async {
+    final tables = await _fixtureTables();
+    // Without closing dates, an empty ledger is valid; sbi_nro's closing
+    // date would otherwise keep the closure rule firing on nothing.
+    tables[GoogleSheetsRanges.accounts] = [
+      for (final row in tables[GoogleSheetsRanges.accounts]!)
+        row[0] == 'sbi_nro' ? [...row.take(6), '', ...row.skip(7)] : row,
+    ];
+    final client = _FakeSheetsClient(tables);
+    final repository = GoogleSheetsAppDataRepository(client);
+    final loaded = await repository.load();
+
+    final updated = await repository.deleteTransactions([
+      for (final transaction in loaded.transactions) transaction.id,
+    ]);
+
+    expect(updated.transactions, isEmpty);
+    expect(updated.earliestTransactionDate, isNull);
+    expect(
+      tables[GoogleSheetsRanges.transactions]!.length,
+      1,
+      reason: 'Only the header row remains.',
+    );
+    expect(client.deletedRowIndexes, hasLength(8));
+  });
 }
+
+Transaction _withDescription(Transaction original, String description) =>
+    Transaction(
+      id: original.id,
+      createdAt: original.createdAt,
+      date: original.date,
+      type: original.type,
+      sourceAmount: original.sourceAmount,
+      sourceAccountId: original.sourceAccountId,
+      destinationAmount: original.destinationAmount,
+      destinationAccountId: original.destinationAccountId,
+      categoryId: original.categoryId,
+      tagId: original.tagId,
+      description: description,
+    );
 
 String _date(DateTime value) =>
     '${value.year.toString().padLeft(4, '0')}-'
@@ -1246,8 +1525,10 @@ class _FakeSheetsClient extends SheetsTableClient {
   final Map<String, List<List<String>>> tables;
   final List<List<String>> appendedRows = [];
   final Map<String, List<List<String>>> replacedRanges = {};
+  final List<int> deletedRowIndexes = [];
   int valueRangeUpdateCount = 0;
   int rowInsertionCount = 0;
+  bool ignoreDeletes = false;
 
   @override
   Future<void> appendRow(String range, List<String> values) async {
@@ -1262,8 +1543,40 @@ class _FakeSheetsClient extends SheetsTableClient {
   }
 
   @override
-  Future<List<List<String>>> readRange(String range) async =>
-      tables[range] ?? [];
+  Future<List<List<String>>> readRange(String range) async {
+    final exact = tables[range];
+    if (exact != null) return exact;
+    // Slice a seeded table for ranges like `Transactions!A2:A` (a column
+    // scan) that are not stored under their own key.
+    final match = RegExp(r'^([^!]+)!([A-Z]+)(\d*):([A-Z]+)(\d*)$')
+        .firstMatch(range);
+    if (match == null) return const [];
+    final sheetName = match.group(1)!;
+    final startColumn = _columnIndex(match.group(2)!);
+    final firstRow = match.group(3)!.isEmpty
+        ? 0
+        : int.parse(match.group(3)!) - 1;
+    final endColumn = match.group(4)!.isEmpty
+        ? startColumn
+        : _columnIndex(match.group(4)!);
+    String? tableKeyFor(String prefix) {
+      for (final key in tables.keys) {
+        if (key.startsWith(prefix)) return key;
+      }
+      return null;
+    }
+
+    final tableKey = tableKeyFor('$sheetName!');
+    if (tableKey == null) return const [];
+    final table = tables[tableKey]!;
+    return [
+      for (var row = firstRow; row < table.length; row++)
+        [
+          for (var column = startColumn; column <= endColumn; column++)
+            column < table[row].length ? table[row][column] : '',
+        ],
+    ];
+  }
 
   @override
   Future<void> replaceRange(String range, List<List<String>> values) async {
@@ -1275,10 +1588,10 @@ class _FakeSheetsClient extends SheetsTableClient {
   Future<void> updateRanges(Map<String, List<List<String>>> ranges) async {
     valueRangeUpdateCount++;
     for (final entry in ranges.entries) {
-      final match = RegExp(r'^([^!]+)!([A-Z]+)(\d+):[A-Z]+\d+$')
+      final match = RegExp(r'^([^!]+)!([A-Z]+)(\d+):([A-Z]+)(\d+)$')
           .firstMatch(entry.key)!;
       final sheetName = match.group(1)!;
-      final column = _columnIndex(match.group(2)!);
+      final startColumn = _columnIndex(match.group(2)!);
       final firstRow = int.parse(match.group(3)!) - 1;
       final tableKey = tables.keys.firstWhere(
         (key) => key.startsWith('$sheetName!'),
@@ -1286,11 +1599,31 @@ class _FakeSheetsClient extends SheetsTableClient {
       final table = tables[tableKey]!;
       for (var index = 0; index < entry.value.length; index++) {
         final row = table[firstRow + index];
-        while (row.length <= column) {
-          row.add('');
+        final values = entry.value[index];
+        for (var offset = 0; offset < values.length; offset++) {
+          while (row.length <= startColumn + offset) {
+            row.add('');
+          }
+          row[startColumn + offset] = values[offset];
         }
-        row[column] = entry.value[index].single;
       }
+    }
+  }
+
+  @override
+  Future<void> deleteRows({
+    required String sheetName,
+    required List<int> rowIndexes,
+  }) async {
+    deletedRowIndexes.addAll(rowIndexes);
+    if (ignoreDeletes) return;
+    final tableKey = tables.keys.firstWhere(
+      (key) => key.startsWith('$sheetName!'),
+    );
+    final table = tables[tableKey]!;
+    final sorted = [...rowIndexes]..sort((a, b) => b.compareTo(a));
+    for (final row in sorted) {
+      table.removeAt(row - 1);
     }
   }
 

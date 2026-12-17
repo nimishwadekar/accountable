@@ -297,8 +297,8 @@ The Overview page does not currently show current-month spending, income, catego
 - Date ranges include both start and end dates.
 - Filters include date range, type, account, category, and tag.
 - A scroll-to-top action appears after scrolling down.
-- Tapping a row opens read-only details.
-- Editing and deletion are deferred.
+- Tapping a row opens read-only details with Edit and Delete actions (hidden while offline in restricted startup mode; migration-assistance rows stay read-only).
+- Editing and deletion of transactions are implemented; see "Transaction editing and deletion".
 - The Transactions page has the Add Transaction action; other sections do not currently have it.
 
 ### Transaction entry — implemented
@@ -314,6 +314,19 @@ The Overview page does not currently show current-month spending, income, catego
 - Local mode persists the complete test dataset in browser storage.
 
 Specialized quick-entry forms may later reuse the same transaction builder and validation rules.
+
+### Transaction editing and deletion — implemented when online
+
+- Tapping a transaction's details Edit action opens the full entry form for that transaction type, prefilled with its values: date, description, account(s), amount(s), category, and tag. The type is locked; changing type means deleting and re-adding.
+- Saving runs the same write validation as adding, but against the mutated ledger: account lifetimes and currencies for the edited row, and the closing-balance rule with the old row replaced. The row keeps its `transaction_id` and `created_at`, so it is updated in place and ledger order is unchanged. Saving with no changes performs no write and no history maintenance.
+- The footer offers Cancel (discard confirmation when there are unsaved edits) and Save Changes. A delete action in the header asks for confirmation, then deletes.
+- Deleting removes the row from the Transactions sheet so the rows below move up, after validating the remaining ledger against the closing-balance rule — deleting a row can unbalance a closed account's end-of-day balance just like adding one can.
+- Rows are located by scanning the `transaction_id` column, never by position; after each mutation the app verifies the outcome (the edited ID occupies exactly one row; deleted IDs are gone) and surfaces ambiguous results rather than retrying them.
+- Transfer edits omit the fee section entirely: `Transfer Fee - …` rows are ordinary expense transactions, managed by editing or deleting them as their own rows.
+- Editing the date does not move the sheet row; the ledger sorts by date in the app. Physical sheet order is append order.
+- Daily history: an edit or delete dated within the processed range runs the full reconcile pass, exactly like a backdated add. An edit considers both the old and the new date — moving a transaction out of the processed range still leaves stale rows at the old date. Deletes dated after the checkpoint need no repair. Deleting the last remaining transaction routes to the daily-table rebuild pass, because reconcile cannot repair an empty ledger.
+- Not available in restricted (offline) startup mode. Pending-upload batches are always flushed before the app goes online, so an editable transaction is never mid-upload.
+- Local CSV mode rewrites the Transactions table for the row; the same validation applies.
 
 ### Transaction templates — implemented
 
@@ -699,6 +712,8 @@ validate locally → save atomically → show Pending upload → authenticate �
 New IDs are generated before queueing and never changed. Items are removed only after the write is confirmed and the source data contains the submitted IDs.
 
 Ambiguous network failures are not retried automatically. The UI marks the batch `Upload uncertain`; manual recovery reloads Transactions, removes IDs already present, and retries only confirmed-absent IDs.
+
+The outbox carries appends only. Edits and deletions are online-only writes — they never enter the outbox — and the outbox is always empty once the app is online (initialization flushes it before the transition), so a transaction is never editable while its upload is pending.
 
 Recovery compares canonical transaction contents as well as IDs. Matching rows are acknowledged; a same-ID row with different contents is reported as a conflict and never overwritten. An `uploading` batch found after restart is treated as uncertain. A batch is removed only after a fresh reload confirms every row.
 

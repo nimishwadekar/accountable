@@ -443,6 +443,94 @@ class AssetAppDataRepository implements AppDataRepository {
     return reload();
   }
 
+  @override
+  Future<AppDataSnapshot> updateTransaction(Transaction transaction) async {
+    final current = await load();
+    final original = current.transactionsById[transaction.id];
+    if (original == null) {
+      throw StateError('Transaction ${transaction.id} does not exist.');
+    }
+    if (_sameTransactionData(original, transaction, current)) {
+      return current;
+    }
+    final validationErrors = validateTransactionEditForWrite(
+      original,
+      transaction,
+      current,
+    );
+    if (validationErrors.isNotEmpty) {
+      throw StateError(validationErrors.join(' '));
+    }
+    if (store == null) throw StateError('This data source is read-only.');
+    final tables = await _readDataset();
+    final accountCurrencies = {
+      for (final account in current.accounts) account.id: account.currencyId,
+    };
+    tables[DataAssetPaths.transactions] = _replaceCsvRow(
+      tables[DataAssetPaths.transactions]!,
+      transaction.id,
+      transactionToRow(transaction, current.currenciesById, accountCurrencies),
+    );
+    await store!.write(tables);
+    _cachedSnapshot = null;
+    return reload();
+  }
+
+  @override
+  Future<AppDataSnapshot> deleteTransactions(
+    List<String> transactionIds,
+  ) async {
+    final current = await load();
+    if (transactionIds.isEmpty) return current;
+    final removedIds = transactionIds.toSet();
+    final removedTransactions = [
+      for (final id in transactionIds)
+        current.transactionsById[id] ??
+            (throw StateError('Transaction $id does not exist.')),
+    ];
+    final validationErrors = validateTransactionDeletionForWrite(
+      removedTransactions,
+      current,
+    );
+    if (validationErrors.isNotEmpty) {
+      throw StateError(validationErrors.join(' '));
+    }
+    if (store == null) throw StateError('This data source is read-only.');
+    final tables = await _readDataset();
+    tables[DataAssetPaths.transactions] = _removeCsvRows(
+      tables[DataAssetPaths.transactions]!,
+      removedIds,
+    );
+    await store!.write(tables);
+    _cachedSnapshot = null;
+    return reload();
+  }
+
+  /// Whether two transactions have the same canonical row contents, so an
+  /// edit that changed nothing costs no write.
+  static bool _sameTransactionData(
+    Transaction first,
+    Transaction second,
+    AppDataSnapshot data,
+  ) {
+    final accountCurrencies = {
+      for (final account in data.accounts) account.id: account.currencyId,
+    };
+    final firstRow = transactionToRow(
+      first,
+      data.currenciesById,
+      accountCurrencies,
+    );
+    final secondRow = transactionToRow(
+      second,
+      data.currenciesById,
+      accountCurrencies,
+    );
+    return firstRow.entries.every(
+      (entry) => secondRow[entry.key] == entry.value,
+    );
+  }
+
   Future<AppDataSnapshot> _loadFreshSnapshot() async {
     final tables = await _readDataset();
     try {
@@ -749,6 +837,60 @@ class AssetAppDataRepository implements AppDataRepository {
       rows.add([for (final header in headers) row[header] ?? '']);
     }
     return csv.encode(rows);
+  }
+
+  /// Replaces the row whose transaction_id matches [id] with [updatedRow].
+  static String _replaceCsvRow(
+    String source,
+    String id,
+    Map<String, String> updatedRow,
+  ) {
+    final rows = csv.decode(source);
+    if (rows.isEmpty) throw const FormatException('CSV has no header row.');
+    final headers = rows.first.map((value) => value.toString()).toList();
+    final idColumn = headers.indexOf('transaction_id');
+    if (idColumn < 0) {
+      throw const FormatException('The CSV has no transaction_id column.');
+    }
+    for (var index = 1; index < rows.length; index++) {
+      final row = rows[index];
+      final rowId = row.length > idColumn ? row[idColumn].toString() : '';
+      if (rowId == id) {
+        rows[index] = [for (final header in headers) updatedRow[header] ?? ''];
+        return csv.encode(rows);
+      }
+    }
+    throw StateError('Transaction $id is not in the transactions table.');
+  }
+
+  /// Removes every row whose transaction_id is in [removedIds], so the rows
+  /// below move up.
+  static String _removeCsvRows(String source, Set<String> removedIds) {
+    final rows = csv.decode(source);
+    if (rows.isEmpty) throw const FormatException('CSV has no header row.');
+    final headers = rows.first.map((value) => value.toString()).toList();
+    final idColumn = headers.indexOf('transaction_id');
+    if (idColumn < 0) {
+      throw const FormatException('The CSV has no transaction_id column.');
+    }
+    var removedCount = 0;
+    final kept = <List<dynamic>>[rows.first];
+    for (var index = 1; index < rows.length; index++) {
+      final row = rows[index];
+      final rowId = row.length > idColumn ? row[idColumn].toString() : '';
+      if (removedIds.contains(rowId)) {
+        removedCount++;
+        continue;
+      }
+      kept.add(row);
+    }
+    if (removedCount != removedIds.length) {
+      throw StateError(
+        'Some transactions are not in the transactions table: '
+        'removed $removedCount of ${removedIds.length}.',
+      );
+    }
+    return csv.encode(kept);
   }
 }
 

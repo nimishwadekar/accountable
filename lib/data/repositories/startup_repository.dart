@@ -52,6 +52,14 @@ class StartupDataRepository implements AppDataRepository {
       throw StateError('Manual valuations are unavailable during startup.');
 
   @override
+  Future<AppDataSnapshot> updateTransaction(Transaction transaction) =>
+      throw StateError('Transaction editing is unavailable during startup.');
+
+  @override
+  Future<AppDataSnapshot> deleteTransactions(List<String> transactionIds) =>
+      throw StateError('Transaction deletion is unavailable during startup.');
+
+  @override
   Future<AppDataSnapshot> addManualValuations(
     List<DailyManualValuation> valuations,
   ) => throw StateError('Manual valuations are unavailable during startup.');

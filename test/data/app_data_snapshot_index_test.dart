@@ -43,6 +43,66 @@ void main() {
     );
   });
 
+  test(
+    'withReplacedTransaction swaps one row and rebuilds the indexes',
+    () async {
+      final data = await AssetAppDataRepository().load();
+      final original = data.transactionsById['t001']!;
+      final updated = Transaction(
+        id: original.id,
+        createdAt: original.createdAt,
+        date: DateTime.utc(2026, 10, 15),
+        type: original.type,
+        sourceAmount: original.sourceAmount,
+        sourceAccountId: original.sourceAccountId,
+        destinationAmount: original.destinationAmount,
+        destinationAccountId: original.destinationAccountId,
+        categoryId: original.categoryId,
+        tagId: 'boston',
+        description: 'Moved lunch',
+      );
+
+      final next = data.withReplacedTransaction(updated);
+
+      expect(next.transactions, hasLength(data.transactions.length));
+      expect(next.transactionsById[original.id]!.description, 'Moved lunch');
+      expect(
+        next.transactionsByDate[DateTime.utc(2026, 10, 15)]?.map(
+          (transaction) => transaction.id,
+        ),
+        contains(original.id),
+      );
+      expect(
+        next.transactionsByDate[DateTime.utc(2026, 10, 10)] ?? const [],
+        everyElement(isNot(predicate<Transaction>((t) => t.id == original.id))),
+      );
+      // The original snapshot is untouched.
+      expect(data.transactionsById[original.id]!.description, 'Lunch');
+    },
+  );
+
+  test(
+    'withoutTransactions drops rows and recomputes the earliest date',
+    () async {
+      final data = await AssetAppDataRepository().load();
+      final earliest = data.transactions.reduce(
+        (a, b) => a.date.isBefore(b.date) ? a : b,
+      );
+
+      final next = data.withoutTransactions({earliest.id, 'not-an-id'});
+
+      expect(next.transactionsById.containsKey(earliest.id), isFalse);
+      expect(next.transactions, hasLength(data.transactions.length - 1));
+      expect(
+        next.earliestTransactionDate,
+        isNot(earliest.date),
+        reason: 'The earliest date must follow the surviving rows.',
+      );
+      // The original snapshot is untouched.
+      expect(data.transactionsById.containsKey(earliest.id), isTrue);
+    },
+  );
+
   test('caches immutable display collections and ledger balances', () async {
     final data = await AssetAppDataRepository().load();
 

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:googleapis/sheets/v4.dart' as sheets;
 import 'package:http/http.dart' as http;
 
@@ -50,6 +51,17 @@ abstract class SheetsTableClient {
       await replaceRange(entry.key, entry.value);
     }
   }
+
+  /// Deletes whole spreadsheet rows (1-based sheet rows; row 1 is the
+  /// header), so the rows below move up. Indexes may arrive in any order;
+  /// contiguous runs are combined and deleted bottom-up so the indexes of
+  /// rows still pending deletion stay valid.
+  Future<void> deleteRows({
+    required String sheetName,
+    required List<int> rowIndexes,
+  }) => throw UnsupportedError(
+    'This Sheets client cannot delete spreadsheet rows.',
+  );
 
   /// Inserts rows beneath a header and copies values from another sheet.
   Future<void> insertRowsAndCopyValues({
@@ -299,6 +311,82 @@ class GoogleSheetsApi implements SheetsTableClient {
         spreadsheetId,
       );
     });
+  }
+
+  @override
+  Future<void> deleteRows({
+    required String sheetName,
+    required List<int> rowIndexes,
+  }) {
+    return _guard(() async {
+      if (rowIndexes.isEmpty) return;
+      if (rowIndexes.any((row) => row < 2)) {
+        throw ArgumentError.value(
+          rowIndexes,
+          'rowIndexes',
+          'Row 1 is the header and cannot be deleted.',
+        );
+      }
+      final spreadsheet = await _sheetsApi.spreadsheets.get(
+        spreadsheetId,
+        $fields: 'sheets(properties(sheetId,title))',
+      );
+      int sheetIdFor(String title) {
+        for (final sheet in spreadsheet.sheets ?? const <sheets.Sheet>[]) {
+          final properties = sheet.properties;
+          if (properties?.title == title && properties?.sheetId != null) {
+            return properties!.sheetId!;
+          }
+        }
+        throw StateError('Spreadsheet sheet "$title" was not found.');
+      }
+
+      final sheetId = sheetIdFor(sheetName);
+      await _sheetsApi.spreadsheets.batchUpdate(
+        sheets.BatchUpdateSpreadsheetRequest(
+          requests: [
+            for (final span in rowSpansForDeletion(rowIndexes))
+              sheets.Request(
+                deleteDimension: sheets.DeleteDimensionRequest(
+                  range: sheets.DimensionRange(
+                    sheetId: sheetId,
+                    dimension: 'ROWS',
+                    startIndex: span.start,
+                    endIndex: span.end,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        spreadsheetId,
+      );
+    });
+  }
+
+  /// Groups 1-based row indexes into half-open 0-based spans, ordered
+  /// bottom-up, for row deletion. A deleted span shifts every row below it,
+  /// so deleting from the bottom keeps the remaining indexes valid; this
+  /// also means each span can be computed against the original indexes.
+  @visibleForTesting
+  static List<({int start, int end})> rowSpansForDeletion(
+    List<int> rowIndexes,
+  ) {
+    final ordered = [...rowIndexes]..sort((a, b) => b.compareTo(a));
+    final spans = <({int start, int end})>[];
+    var high = ordered.first;
+    var low = ordered.first;
+    void emit() => spans.add((start: low - 1, end: high));
+    for (final row in ordered.skip(1)) {
+      if (row == low - 1) {
+        low = row;
+      } else {
+        emit();
+        high = row;
+        low = row;
+      }
+    }
+    emit();
+    return spans;
   }
 
   static String? _trailingRange(

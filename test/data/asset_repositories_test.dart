@@ -94,6 +94,143 @@ void main() {
     },
   );
 
+  test('local edits rewrite the row in place', () async {
+    final store = MemoryLocalDatasetStore();
+    final repository = AssetAppDataRepository(store: store);
+    final current = await repository.load();
+    final original = current.transactionsById['e2f4409d']!;
+    final edited = Transaction(
+      id: original.id,
+      createdAt: original.createdAt,
+      date: original.date,
+      type: original.type,
+      sourceAmount: null,
+      sourceAccountId: null,
+      destinationAmount: Money.fromMajorUnits(
+        value: '12',
+        currency: current.currenciesById['USD']!,
+      ),
+      destinationAccountId: original.destinationAccountId,
+      categoryId: original.categoryId,
+      tagId: original.tagId,
+      description: 'reimbur, edited locally',
+    );
+
+    final saved = await repository.updateTransaction(edited);
+
+    expect(
+      saved.transactionsById['e2f4409d']!.description,
+      'reimbur, edited locally',
+    );
+    expect(saved.transactionsById['e2f4409d']!.createdAt, original.createdAt);
+    final storedTransactions = csv.decode(
+      (await store.read())![DataAssetPaths.transactions]!,
+    );
+    // One row per ID: the edit replaced the stored row, not appended.
+    expect(
+      storedTransactions.where((row) => row.first == original.id),
+      hasLength(1),
+    );
+    expect(
+      storedTransactions.where((row) => row.first == original.id).first[2],
+      'reimbur, edited locally',
+    );
+
+    // An unchanged edit writes nothing new and reports the same snapshot.
+    final again = await repository.updateTransaction(edited);
+    expect(
+      again.transactionsById['e2f4409d']!.description,
+      'reimbur, edited locally',
+    );
+
+    // Edits still validate against the mutated ledger.
+    final sbi = current.transactionsById['a6f8df34']!;
+    await expectLater(
+      repository.updateTransaction(
+        Transaction(
+          id: sbi.id,
+          createdAt: sbi.createdAt,
+          date: sbi.date,
+          type: sbi.type,
+          sourceAmount: Money.fromMajorUnits(
+            value: '3000',
+            currency: current.currenciesById['INR']!,
+          ),
+          sourceAccountId: sbi.sourceAccountId,
+          destinationAmount: null,
+          destinationAccountId: null,
+          categoryId: sbi.categoryId,
+          tagId: sbi.tagId,
+          description: sbi.description,
+        ),
+      ),
+      throwsStateError,
+    );
+    final unchanged = await repository.updateTransaction(sbi);
+    expect(unchanged.transactionsById[sbi.id], isNotNull);
+  });
+
+  test('local deletes remove rows and validate the remaining ledger', () async {
+    final store = MemoryLocalDatasetStore();
+    final repository = AssetAppDataRepository(store: store);
+    final current = await repository.load();
+
+    final saved = await repository.deleteTransactions(['t001', 'ba3ed0e6']);
+
+    expect(saved.transactionsById.containsKey('t001'), isFalse);
+    final storedTransactions = csv.decode(
+      (await store.read())![DataAssetPaths.transactions]!,
+    );
+    expect(storedTransactions.where((row) => row.first == 't001'), isEmpty);
+    expect(storedTransactions, hasLength(current.transactions.length - 1));
+
+    // sbi_nro closes at zero; deleting either of its expenses is rejected.
+    await expectLater(
+      repository.deleteTransactions(['a6f8df34']),
+      throwsStateError,
+    );
+    // Deleting an unknown ID is rejected.
+    await expectLater(
+      repository.deleteTransactions(['not-a-transaction']),
+      throwsStateError,
+    );
+  });
+
+  test('read-only local sources reject edits and deletes', () async {
+    final repository = AssetAppDataRepository();
+    final current = await repository.load();
+    final original = current.transactionsById['t001']!;
+
+    final unchanged = await repository.updateTransaction(original);
+    expect(
+      unchanged.transactionsById[original.id],
+      isNotNull,
+      reason: 'An unchanged edit performs no write, so read-only is fine.',
+    );
+    await expectLater(
+      repository.updateTransaction(
+        Transaction(
+          id: original.id,
+          createdAt: original.createdAt,
+          date: original.date,
+          type: original.type,
+          sourceAmount: original.sourceAmount,
+          sourceAccountId: original.sourceAccountId,
+          destinationAmount: original.destinationAmount,
+          destinationAccountId: original.destinationAccountId,
+          categoryId: original.categoryId,
+          tagId: 'boston',
+          description: 'Edited on a read-only source',
+        ),
+      ),
+      throwsStateError,
+    );
+    await expectLater(
+      repository.deleteTransactions(['t001']),
+      throwsStateError,
+    );
+  });
+
   test(
     'manual valuation saves preserve signed minor units and reject duplicates',
     () async {

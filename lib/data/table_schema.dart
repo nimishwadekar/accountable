@@ -48,6 +48,27 @@ class RuntimeTableSchema {
     return '$sheet!$letter$firstRow:$letter$lastRow';
   }
 
+  /// An A1 range covering every column of data row [row] (1-based sheet
+  /// rows), e.g. `Transactions!A5:K5`. Used to update one row in place.
+  String rowRange(int row) {
+    final sheet = range.split('!').first;
+    final first = columnLetterForIndex(0);
+    final last = columnLetterForIndex(headers.length - 1);
+    return '$sheet!$first$row:$last$row';
+  }
+
+  /// An A1 range covering [header]'s column for every data row (row 2 down),
+  /// e.g. `Transactions!A2:A`. Used to scan a column and locate a row by ID.
+  String columnScan(String header) {
+    final index = headers.indexOf(header);
+    if (index < 0) {
+      throw ArgumentError.value(header, 'header', '$name has no such column.');
+    }
+    final sheet = range.split('!').first;
+    final letter = columnLetterForIndex(index);
+    return '$sheet!${letter}2:$letter';
+  }
+
   /// Converts a zero-based column index to its spreadsheet column letter
   /// (`0` → `A`, `25` → `Z`, `26` → `AA`).
   static String columnLetterForIndex(int index) {

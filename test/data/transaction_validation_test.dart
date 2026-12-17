@@ -150,6 +150,80 @@ void main() {
     },
   );
 
+  test('edit validation checks the ledger after replacement', () async {
+    final data = await AssetAppDataRepository().load();
+    final original = data.transactionsById['a6f8df34']!;
+
+    // sbi_nro closes 2026-10-11 at zero; this edit unbalances the closing
+    // day even though the transaction itself is well-formed.
+    final unbalancing = _withSourceAmount(
+      original,
+      '3000',
+      data.currenciesById,
+    );
+    expect(
+      validateTransactionEditForWrite(original, unbalancing, data),
+      isNotEmpty,
+    );
+
+    // An edit that leaves the closing balance at zero passes: only the
+    // description changes.
+    final balanced = Transaction(
+      id: original.id,
+      createdAt: original.createdAt,
+      date: original.date,
+      type: original.type,
+      sourceAmount: original.sourceAmount,
+      sourceAccountId: original.sourceAccountId,
+      destinationAmount: original.destinationAmount,
+      destinationAccountId: original.destinationAccountId,
+      categoryId: original.categoryId,
+      tagId: original.tagId,
+      description: 'india, edited',
+    );
+    expect(validateTransactionEditForWrite(original, balanced, data), isEmpty);
+
+    // Without the full ledger (restricted startup), the closure rule is
+    // skipped and only the transaction itself is validated.
+    expect(
+      validateTransactionEditForWrite(
+        original,
+        unbalancing,
+        data,
+        hasFullLedger: false,
+      ),
+      isEmpty,
+    );
+  });
+
+  test('delete validation checks the ledger that remains', () async {
+    final data = await AssetAppDataRepository().load();
+
+    // Removing either sbi_nro expense unbalances its zero closing balance.
+    expect(
+      validateTransactionDeletionForWrite([
+        data.transactionsById['a6f8df34']!,
+      ], data),
+      isNotEmpty,
+    );
+    // Deleting a transaction on an account without a closing date is fine.
+    expect(
+      validateTransactionDeletionForWrite([
+        data.transactionsById['t001']!,
+      ], data),
+      isEmpty,
+    );
+    // Without the full ledger (restricted startup), nothing is checked.
+    expect(
+      validateTransactionDeletionForWrite(
+        [data.transactionsById['a6f8df34']!],
+        data,
+        hasFullLedger: false,
+      ),
+      isEmpty,
+    );
+  });
+
   test(
     'write validation checks both account references and amount currencies',
     () {
@@ -344,3 +418,24 @@ void main() {
     },
   );
 }
+
+Transaction _withSourceAmount(
+  Transaction original,
+  String majorUnits,
+  Map<String, CurrencyDefinition> currencies,
+) => Transaction(
+  id: original.id,
+  createdAt: original.createdAt,
+  date: original.date,
+  type: original.type,
+  sourceAmount: Money.fromMajorUnits(
+    value: majorUnits,
+    currency: currencies[original.sourceAmount!.currencyId]!,
+  ),
+  sourceAccountId: original.sourceAccountId,
+  destinationAmount: original.destinationAmount,
+  destinationAccountId: original.destinationAccountId,
+  categoryId: original.categoryId,
+  tagId: original.tagId,
+  description: original.description,
+);

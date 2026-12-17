@@ -195,7 +195,8 @@ extension _TransactionFormSheetBuilder on _TransactionFormSheetState {
             ),
           if (_destinationRequired) SizedBox(height: fieldGap),
         ],
-        if (widget.type == TransactionType.transfer) ...[
+        if (widget.type == TransactionType.transfer &&
+            widget.initial == null) ...[
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             value: _sourceFeeEnabled,
@@ -245,7 +246,8 @@ extension _TransactionFormSheetBuilder on _TransactionFormSheetState {
               accountId: _destinationAccountId,
             ),
         ],
-        if (widget.type == TransactionType.transfer) ...[
+        if (widget.type == TransactionType.transfer &&
+            widget.initial == null) ...[
           SizedBox(height: fieldGap),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
@@ -1615,6 +1617,155 @@ class _TransactionEntryFlowDialogState
   }
 }
 
+/// The outcome of the transaction edit dialog: the saved transaction, or a
+/// request that the original be deleted. A plain cancel produces neither.
+class TransactionEditResult {
+  const TransactionEditResult({this.updated, this.deleted = false});
+
+  final Transaction? updated;
+  final bool deleted;
+}
+
+/// Asks the user to confirm deleting a transaction. Used from the details
+/// sheet and from the edit dialog's header.
+Future<bool> confirmTransactionDeletion(BuildContext context) async =>
+    await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete this transaction?'),
+        content: const Text(
+          'The row is permanently removed from the Transactions sheet, and '
+          'the rows below it move up. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
+/// The full transaction form opened on an existing transaction, prefilled
+/// with its values. Saving returns the updated transaction (the ID and
+/// created_at are preserved); the header's delete action confirms and then
+/// requests deletion. The caller owns the writes.
+class TransactionEditDialog extends StatefulWidget {
+  const TransactionEditDialog({
+    super.key,
+    required this.transaction,
+    required this.data,
+  });
+
+  final Transaction transaction;
+  final AppDataSnapshot data;
+
+  @override
+  State<TransactionEditDialog> createState() => _TransactionEditDialogState();
+}
+
+class _TransactionEditDialogState extends State<TransactionEditDialog> {
+  final _formKey = GlobalKey<_TransactionFormSheetState>();
+  bool _allowPop = false;
+
+  @override
+  void initState() {
+    super.initState();
+    UnsavedWorkRegistry.add(_hasUnsavedWork);
+  }
+
+  @override
+  void dispose() {
+    UnsavedWorkRegistry.remove(_hasUnsavedWork);
+    super.dispose();
+  }
+
+  /// Whether the open form holds edits that have not been saved; consulted
+  /// synchronously when the browser is about to discard the page.
+  bool _hasUnsavedWork() => _formKey.currentState?.hasUnsavedChanges ?? false;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope<Object?>(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_requestClose());
+      },
+      child: Material(
+        key: const ValueKey('transaction-edit-flow-content'),
+        color: Theme.of(context).colorScheme.surface,
+        child: SafeArea(
+          child: SizedBox.expand(
+            child: TransactionFormSheet(
+              key: _formKey,
+              type: widget.transaction.type,
+              data: widget.data,
+              initial: widget.transaction,
+              onClose: () => unawaited(_requestClose()),
+              onDeleteRequested: () => unawaited(_requestDelete()),
+              onResult: _complete,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _requestClose() async {
+    if (_formKey.currentState?.hasUnsavedChanges == true &&
+        !await _confirmDiscard()) {
+      return;
+    }
+    if (mounted) _allowPopAndReturn(const TransactionEditResult());
+  }
+
+  Future<void> _requestDelete() async {
+    // Deleting discards any unsaved edits with it, so only the deletion
+    // itself is confirmed.
+    if (!await confirmTransactionDeletion(context)) return;
+    if (!mounted) return;
+    _allowPopAndReturn(const TransactionEditResult(deleted: true));
+  }
+
+  Future<bool> _confirmDiscard() async =>
+      await showDialog<bool>(
+        context: context,
+        barrierDismissible: true,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('Discard changes?'),
+          content: const Text('Your changes have not been saved.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Keep editing'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Discard'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  void _complete(Object result) =>
+      _allowPopAndReturn(TransactionEditResult(updated: result as Transaction));
+
+  void _allowPopAndReturn(TransactionEditResult result) {
+    setState(() => _allowPop = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop(result);
+    });
+  }
+}
+
 class TransactionFormSheet extends StatefulWidget {
   const TransactionFormSheet({
     super.key,
@@ -1622,6 +1773,8 @@ class TransactionFormSheet extends StatefulWidget {
     required this.data,
     this.template,
     this.createTemplate = false,
+    this.initial,
+    this.onDeleteRequested,
     this.onBack,
     this.onClose,
     this.onResult,
@@ -1631,6 +1784,18 @@ class TransactionFormSheet extends StatefulWidget {
   final AppDataSnapshot data;
   final TransactionTemplate? template;
   final bool createTemplate;
+
+  /// The transaction being edited, if any. When set, the form opens
+  /// prefilled with its values, the type is locked, the transfer fee
+  /// section is hidden (fees are edited as their own rows), and the
+  /// transaction keeps its ID and created_at.
+  final Transaction? initial;
+
+  /// Invoked when the user asks to delete [initial] from the header. The
+  /// form itself never deletes; the wrapper owns the confirmation and the
+  /// delete write.
+  final VoidCallback? onDeleteRequested;
+
   final VoidCallback? onBack;
   final VoidCallback? onClose;
   final ValueChanged<Object>? onResult;
@@ -1751,7 +1916,33 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
         template!.destinationAmount!,
       );
     }
+    _applyInitialTransaction();
     _initialDraftFingerprint = _draftFingerprint();
+  }
+
+  /// Prefills the form from the transaction being edited. Runs after the
+  /// template handling so an edit never inherits template options, and
+  /// before the draft fingerprint is captured so unchanged fields do not
+  /// count as unsaved changes.
+  void _applyInitialTransaction() {
+    final initial = widget.initial;
+    if (initial == null) return;
+    _date = DateTime.utc(
+      initial.date.year,
+      initial.date.month,
+      initial.date.day,
+    );
+    _descriptionController.text = initial.description;
+    _sourceAccountId = initial.sourceAccountId;
+    _destinationAccountId = initial.destinationAccountId;
+    _categoryId = initial.categoryId;
+    _tagId = initial.tagId;
+    _sourceAmountController.text = initial.sourceAmount == null
+        ? ''
+        : _legacyAmountValue(initial.sourceAmount!);
+    _destinationAmountController.text = initial.destinationAmount == null
+        ? ''
+        : _legacyAmountValue(initial.destinationAmount!);
   }
 
   String _draftFingerprint() => [
@@ -1895,6 +2086,8 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
         : AppSpacing.md;
     final title = widget.createTemplate
         ? 'Create Template'
+        : widget.initial != null
+        ? 'Edit ${transactionTypeLabel(widget.type)}'
         : widget.template?.name ?? transactionTypeLabel(widget.type);
     final fields = widget.createTemplate
         ? _buildTemplateBuilder(fieldGap)
@@ -1912,10 +2105,16 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
         final horizontalGutter = compact
             ? AppPageSpacing.compactGutter
             : AppPageSpacing.desktopGutter;
+        final isEdit = widget.initial != null;
         final header = TransactionEntryHeader(
           title: title,
-          onBack: widget.onBack ?? () => Navigator.of(context).pop(),
+          // Edit mode has no earlier step to return to, and deleting is a
+          // header action next to Close.
+          onBack: isEdit
+              ? null
+              : widget.onBack ?? () => Navigator.of(context).pop(),
           onClose: widget.onClose ?? () => Navigator.of(context).pop(),
+          onDelete: isEdit ? widget.onDeleteRequested : null,
         );
         final footer = Padding(
           key: const ValueKey('transaction-entry-submit-footer'),
@@ -1925,17 +2124,43 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
             horizontalGutter,
             MediaQuery.viewInsetsOf(context).bottom + AppSpacing.sm,
           ),
-          child: SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: _descriptionPatternError == null && !_resultSubmitted
-                  ? _submit
-                  : null,
-              child: Text(
-                widget.createTemplate ? 'Save Template' : 'Add Transaction',
-              ),
-            ),
-          ),
+          child: isEdit
+              ? Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed:
+                            widget.onClose ?? () => Navigator.of(context).pop(),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed:
+                            _descriptionPatternError == null &&
+                                !_resultSubmitted
+                            ? _submit
+                            : null,
+                        child: const Text('Save Changes'),
+                      ),
+                    ),
+                  ],
+                )
+              : SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed:
+                        _descriptionPatternError == null && !_resultSubmitted
+                        ? _submit
+                        : null,
+                    child: Text(
+                      widget.createTemplate
+                          ? 'Save Template'
+                          : 'Add Transaction',
+                    ),
+                  ),
+                ),
         );
         final formPadding = EdgeInsets.fromLTRB(
           horizontalGutter,
@@ -2211,7 +2436,7 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
       return;
     }
 
-    if (widget.type == TransactionType.transfer) {
+    if (widget.type == TransactionType.transfer && widget.initial == null) {
       final sourceFee = _sourceFeeEnabled
           ? _parseAmount(_sourceFeeController.text, sourceAccount)
           : null;
@@ -2251,9 +2476,14 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
       return;
     }
 
+    // Edits keep the row's identity: the ID and created_at never change, so
+    // the row is updated in place instead of re-keyed.
+    final initial = widget.initial;
     final transaction = Transaction(
-      id: generateTransactionId(widget.data.transactionsById.keys),
-      createdAt: DateTime.now().toUtc(),
+      id:
+          initial?.id ??
+          generateTransactionId(widget.data.transactionsById.keys),
+      createdAt: initial?.createdAt ?? DateTime.now().toUtc(),
       date: DateTime.utc(_date!.year, _date!.month, _date!.day),
       type: widget.type,
       sourceAmount: sourceAmount,

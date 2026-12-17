@@ -58,6 +58,9 @@ abstract interface class AppDataRepository {
   Future<AppDataSnapshot> addTransaction(Transaction transaction);
   Future<AppDataSnapshot> addTransactions(List<Transaction> transactions);
 
+  Future<AppDataSnapshot> updateTransaction(Transaction transaction);
+  Future<AppDataSnapshot> deleteTransactions(List<String> transactionIds);
+
   Future<AppDataSnapshot> addManualValuation(DailyManualValuation valuation);
   Future<AppDataSnapshot> addManualValuations(
     List<DailyManualValuation> valuations,

@@ -25,6 +25,9 @@ DateTime _dateOnlyUtc(DateTime value) {
   return DateTime.utc(value.year, value.month, value.day);
 }
 
+/// Which action the user chose from a transaction's details sheet.
+enum _DetailsAction { edit, delete }
+
 class TransactionsPage extends StatefulWidget {
   const TransactionsPage({
     super.key,
@@ -33,6 +36,8 @@ class TransactionsPage extends StatefulWidget {
     required this.onTransactionsAdded,
     required this.onTemplateAdded,
     required this.onTemplateUpdated,
+    this.onTransactionEdited,
+    this.onTransactionDeleted,
     this.allowTemplateManagement = true,
     this.restrictedStartup = false,
     this.startupConnectionAction,
@@ -47,6 +52,16 @@ class TransactionsPage extends StatefulWidget {
   onTransactionsAdded;
   final Future<void> Function(TransactionTemplate template) onTemplateAdded;
   final Future<void> Function(TransactionTemplate template) onTemplateUpdated;
+
+  /// Saves an edit that replaced [original] with [updated]. Null in
+  /// restricted (offline) startup mode, where editing is unavailable and the
+  /// details sheet shows no Edit action.
+  final Future<void> Function(Transaction original, Transaction updated)?
+  onTransactionEdited;
+
+  /// Deletes a transaction. Null in restricted (offline) startup mode.
+  final Future<void> Function(Transaction transaction)? onTransactionDeleted;
+
   final bool allowTemplateManagement;
   final bool restrictedStartup;
   final Widget? startupConnectionAction;
@@ -755,9 +770,12 @@ class _TransactionsPageState extends State<TransactionsPage> {
     );
   }
 
-  void _showTransactionDetails(Transaction transaction) {
-    openOverlayRestoringFocus(
-      () => showModalBottomSheet<void>(
+  Future<void> _showTransactionDetails(Transaction transaction) async {
+    // The details sheet doubles as the entry point for editing and deleting:
+    // the buttons are absent in restricted (offline) startup mode, where
+    // neither action is available.
+    final action = await openOverlayRestoringFocus<_DetailsAction?>(
+      () => showModalBottomSheet<_DetailsAction>(
         context: context,
         showDragHandle: true,
         isScrollControlled: true,
@@ -771,11 +789,112 @@ class _TransactionsPageState extends State<TransactionsPage> {
               child: TransactionDetailsSheet(
                 transaction: transaction,
                 data: widget.data,
+                onEdit: widget.onTransactionEdited == null
+                    ? null
+                    : () => Navigator.of(context).pop(_DetailsAction.edit),
+                onDelete: widget.onTransactionDeleted == null
+                    ? null
+                    : () => Navigator.of(context).pop(_DetailsAction.delete),
               ),
             );
           },
         ),
       ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case _DetailsAction.edit:
+        await _openEditTransaction(transaction);
+      case _DetailsAction.delete:
+        await _deleteTransaction(transaction);
+    }
+  }
+
+  /// Opens the full form prefilled with [transaction]. Saving performs the
+  /// edit; the header's delete action deletes the transaction instead.
+  Future<void> _openEditTransaction(Transaction transaction) async {
+    if (mounted) setState(() => _entryFlowActive = true);
+    widget.onTransactionFormActiveChanged?.call(true);
+    try {
+      final result = await openOverlayRestoringFocus(
+        () => _showTransactionDialog<TransactionEditResult>(
+          TransactionEditDialog(transaction: transaction, data: widget.data),
+        ),
+      );
+      if (!mounted || result == null) return;
+      if (result.deleted) {
+        await _performDeletion(transaction);
+        return;
+      }
+      final updated = result.updated;
+      if (updated == null) return;
+      // An edit that changed nothing costs no write and no history repair.
+      if (_isSameTransaction(transaction, updated)) return;
+      try {
+        await widget.onTransactionEdited!(transaction, updated);
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Transaction updated.')));
+      } catch (error) {
+        if (!mounted) return;
+        final message = error is TransactionSavedHistoryRepairException
+            ? error.toString()
+            : 'Could not update transaction: $error';
+        showPersistentErrorDialog(context, message);
+      }
+    } finally {
+      if (mounted) setState(() => _entryFlowActive = false);
+      // A data reload can replace this page while the dialog is open. Always
+      // release the gate's active-form flag, even if this State was disposed.
+      widget.onTransactionFormActiveChanged?.call(false);
+    }
+  }
+
+  /// Deletes [transaction] after asking the user to confirm.
+  Future<void> _deleteTransaction(Transaction transaction) async {
+    if (!await confirmTransactionDeletion(context)) return;
+    await _performDeletion(transaction);
+  }
+
+  /// Runs the already-confirmed deletion: the repository write, the derived
+  /// history repair it triggers, and the result UI.
+  Future<void> _performDeletion(Transaction transaction) async {
+    final delete = widget.onTransactionDeleted;
+    if (delete == null) return;
+    try {
+      await delete(transaction);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Transaction deleted.')));
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is TransactionSavedHistoryRepairException
+          ? error.toString()
+          : 'Could not delete transaction: $error';
+      showPersistentErrorDialog(context, message);
+    }
+  }
+
+  /// Whether two transactions have the same canonical row contents, so an
+  /// edit that changed nothing costs no write.
+  bool _isSameTransaction(Transaction first, Transaction second) {
+    final accountCurrencies = {
+      for (final account in widget.data.accounts)
+        account.id: account.currencyId,
+    };
+    final firstRow = transactionToRow(
+      first,
+      widget.data.currenciesById,
+      accountCurrencies,
+    );
+    final secondRow = transactionToRow(
+      second,
+      widget.data.currenciesById,
+      accountCurrencies,
+    );
+    return firstRow.entries.every(
+      (entry) => secondRow[entry.key] == entry.value,
     );
   }
 

@@ -115,6 +115,14 @@ class _SlowRepository implements AppDataRepository {
       throw UnimplementedError();
 
   @override
+  Future<AppDataSnapshot> updateTransaction(Transaction transaction) =>
+      throw UnimplementedError();
+
+  @override
+  Future<AppDataSnapshot> deleteTransactions(List<String> transactionIds) =>
+      throw UnimplementedError();
+
+  @override
   Future<AppDataSnapshot> addManualValuation(DailyManualValuation valuation) =>
       throw UnimplementedError();
 

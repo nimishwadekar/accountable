@@ -305,6 +305,26 @@ class AppDataSnapshot {
   AppDataSnapshot withAdditionalTransactions(List<Transaction> additional) =>
       copyWith(transactions: [...transactions, ...additional]);
 
+  /// Adopts an edited transaction without re-reading the spreadsheet. The
+  /// transaction keeps its ID, so this replaces one row in place; every
+  /// derived index is recomputed by [copyWith].
+  AppDataSnapshot withReplacedTransaction(Transaction updated) => copyWith(
+    transactions: [
+      for (final transaction in transactions)
+        transaction.id == updated.id ? updated : transaction,
+    ],
+  );
+
+  /// Adopts deleted transactions without re-reading the spreadsheet. Used
+  /// by the delete write path the way [withAdditionalTransactions] is used
+  /// by the append path.
+  AppDataSnapshot withoutTransactions(Set<String> removedIds) => copyWith(
+    transactions: [
+      for (final transaction in transactions)
+        if (!removedIds.contains(transaction.id)) transaction,
+    ],
+  );
+
   /// Adopts appended valuation rows without re-reading the spreadsheet. The
   /// per-account indexes re-sort by date on construction, so append order
   /// does not matter.

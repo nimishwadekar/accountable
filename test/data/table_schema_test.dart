@@ -48,4 +48,27 @@ void main() {
       'Example!A2:A9',
     );
   });
+
+  test('row ranges cover every column of one row', () {
+    expect(RuntimeTableSchemas.transactions.rowRange(5), 'Transactions!A5:K5');
+    expect(
+      RuntimeTableSchemas.dailyNetWorth.rowRange(12),
+      'DailyNetWorth!A12:D12',
+    );
+  });
+
+  test('column scans cover a column from the first data row down', () {
+    expect(
+      RuntimeTableSchemas.transactions.columnScan('transaction_id'),
+      'Transactions!A2:A',
+    );
+    expect(
+      RuntimeTableSchemas.transactions.columnScan('tag'),
+      'Transactions!J2:J',
+    );
+    expect(
+      () => RuntimeTableSchemas.transactions.columnScan('updated_at'),
+      throwsArgumentError,
+    );
+  });
 }

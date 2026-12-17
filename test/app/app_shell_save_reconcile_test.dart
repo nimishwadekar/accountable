@@ -18,13 +18,40 @@ void main() {
   ];
 
   testWidgets(
-    'saving picks cheap maintenance for future-dated writes and repair for backdated ones',
+    'saving, editing, and deleting transactions route through the repository and daily maintenance',
     (tester) async {
+      // All scenarios run inside a single testWidgets on purpose. Every
+      // cycle opens desktop-width barrier dialogs (the entry flow, the edit
+      // form, delete confirmations), and this codebase has established —
+      // see transaction_entry_dismiss_test.dart — that leaving a focused
+      // dialog route mounted across a testWidgets boundary wedges
+      // flutter_test's teardown: the binding disposes the FocusManager in
+      // postTest but the tree only unmounts in the next test's first pump,
+      // and no per-test timeout ever fires. One testWidgets, one lifecycle;
+      // every cycle explicitly unmounts the app before the next one.
       await tester.binding.setSurfaceSize(const Size(1200, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final source = await AssetAppDataRepository().load();
 
+      Widget shellApp(
+        _RecordingRepository repository, {
+        required List<bool> repairs,
+        Future<AppDataSnapshot> Function()? onRebuildDailyTables,
+      }) => MaterialApp(
+        theme: AppTheme.light(),
+        home: AppShell(
+          dataRepository: repository,
+          onReconcileDailyTables:
+              ({forceReload = false, repairHistory = false}) async {
+                repairs.add(repairHistory);
+                return repository.snapshot;
+              },
+          onRebuildDailyTables: onRebuildDailyTables,
+        ),
+      );
+
       for (final (checkpoint, expectedRepair) in cases) {
+        // Add: a plain save.
         final data = _withCheckpoint(source, checkpoint);
         final repository = _RecordingRepository(data);
         final repairs = <bool>[];
@@ -119,28 +146,172 @@ void main() {
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
+
+        // Edit: the details sheet opens the prefilled form, and saving runs
+        // the edit through the repository and the reconcile decision.
+        final editRepository = _RecordingRepository(
+          _withCheckpoint(source, checkpoint),
+        );
+        final editRepairs = <bool>[];
+        await tester.pumpWidget(shellApp(editRepository, repairs: editRepairs));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.text('reimbur'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('reimbur'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.widgetWithText(FilledButton, 'Edit'));
+        await tester.tap(find.widgetWithText(FilledButton, 'Edit'));
+        await tester.pumpAndSettle();
+
+        final descriptionField = find.widgetWithText(TextFormField, 'reimbur');
+        expect(descriptionField, findsOneWidget);
+        await tester.enterText(descriptionField, 'reimbur, edited');
+        await tester.ensureVisible(
+          find.widgetWithText(FilledButton, 'Save Changes'),
+        );
+        await tester.pump();
+        await tester.tap(find.widgetWithText(FilledButton, 'Save Changes'));
+        await tester.pumpAndSettle();
+
+        expect(
+          editRepository.updatedTransactions,
+          hasLength(1),
+          reason: 'The edit must reach the repository.',
+        );
+        expect(
+          editRepository.updatedTransactions.single.description,
+          'reimbur, edited',
+        );
+        expect(
+          editRepository.updatedTransactions.single.id,
+          'e2f4409d',
+          reason: 'Edits must keep the transaction ID.',
+        );
+        expect(editRepairs, [expectedRepair]);
+        expect(find.text('Transaction updated.'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+
+        // Delete: the sheet's Delete action asks for confirmation first.
+        final deleteRepository = _RecordingRepository(
+          _withCheckpoint(source, checkpoint),
+        );
+        final deleteRepairs = <bool>[];
+        await tester.pumpWidget(
+          shellApp(deleteRepository, repairs: deleteRepairs),
+        );
+        await tester.pumpAndSettle();
+
+        // 'Lunch' is the oldest row, so the lazy list has not built it yet;
+        // scroll it into existence before tapping.
+        await tester.scrollUntilVisible(find.text('Lunch'), 200);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Lunch'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.widgetWithText(OutlinedButton, 'Delete'),
+        );
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Delete'));
+        await tester.pumpAndSettle();
+        // The confirmation dialog's Delete is a distinct button from the
+        // sheet action that opened it.
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        await tester.pumpAndSettle();
+
+        expect(deleteRepository.deletedTransactionIds, ['t001']);
+        expect(deleteRepairs, [expectedRepair]);
+        expect(find.text('Transaction deleted.'), findsOneWidget);
+        expect(find.text('Lunch'), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
       }
+
+      // Deleting the last remaining transaction routes to the rebuild pass:
+      // reconcile cannot repair an empty ledger.
+      final sole = Transaction(
+        id: 'sole-expense',
+        createdAt: DateTime.utc(2026, 10, 10, 9),
+        date: DateTime.utc(2026, 10, 10),
+        type: TransactionType.expense,
+        sourceAmount: Money.fromMajorUnits(
+          value: '5',
+          currency: source.currenciesById['USD']!,
+        ),
+        sourceAccountId: 'chase_checking',
+        destinationAmount: null,
+        destinationAccountId: null,
+        categoryId: 'groceries',
+        tagId: 'boston',
+        description: 'Sole expense',
+      );
+      final soleRepository = _RecordingRepository(
+        _withCheckpoint(
+          source,
+          DateTime.utc(2026, 10, 12),
+          transactions: [sole],
+        ),
+      );
+      final soleRepairs = <bool>[];
+      var rebuilds = 0;
+      await tester.pumpWidget(
+        shellApp(
+          soleRepository,
+          repairs: soleRepairs,
+          onRebuildDailyTables: () async {
+            rebuilds++;
+            return soleRepository.snapshot;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Sole expense'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sole expense'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.widgetWithText(OutlinedButton, 'Delete'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(soleRepository.deletedTransactionIds, ['sole-expense']);
+      expect(rebuilds, 1);
+      expect(soleRepairs, isEmpty);
+      expect(find.text('Transaction deleted.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     },
   );
 }
 
-AppDataSnapshot _withCheckpoint(AppDataSnapshot source, DateTime checkpoint) =>
-    AppDataSnapshot(
-      accounts: source.accounts,
-      categories: source.categories,
-      currencies: source.currencies,
-      tags: source.tags,
-      transactions: source.transactions,
-      exchangeRates: source.exchangeRates,
-      dailyAccountBalances: source.dailyAccountBalances,
-      dailyNetWorth: source.dailyNetWorth,
-      dailyManualValuations: source.dailyManualValuations,
-      displayPreferences: source.displayPreferences,
-      achievements: source.achievements,
-      achievementStartDate: source.achievementStartDate,
-      metadata: source.metadata,
-      dailyProcessedThrough: checkpoint,
-    );
+AppDataSnapshot _withCheckpoint(
+  AppDataSnapshot source,
+  DateTime? checkpoint, {
+  List<Transaction>? transactions,
+}) => AppDataSnapshot(
+  accounts: source.accounts,
+  categories: source.categories,
+  currencies: source.currencies,
+  tags: source.tags,
+  transactions: transactions ?? source.transactions,
+  exchangeRates: source.exchangeRates,
+  dailyAccountBalances: source.dailyAccountBalances,
+  dailyNetWorth: source.dailyNetWorth,
+  dailyManualValuations: source.dailyManualValuations,
+  displayPreferences: source.displayPreferences,
+  achievements: source.achievements,
+  achievementStartDate: source.achievementStartDate,
+  metadata: source.metadata,
+  dailyProcessedThrough: checkpoint,
+);
 
 class _RecordingRepository implements AppDataRepository {
   _RecordingRepository(this.snapshot);
@@ -148,6 +319,8 @@ class _RecordingRepository implements AppDataRepository {
   AppDataSnapshot snapshot;
   int reloadCount = 0;
   final List<Transaction> addedTransactions = [];
+  final List<Transaction> updatedTransactions = [];
+  final List<String> deletedTransactionIds = [];
 
   @override
   Future<AppDataSnapshot> load() async => snapshot;
@@ -166,6 +339,20 @@ class _RecordingRepository implements AppDataRepository {
   Future<AppDataSnapshot> addTransactions(List<Transaction> transactions) {
     addedTransactions.addAll(transactions);
     snapshot = snapshot.withAdditionalTransactions(transactions);
+    return Future.value(snapshot);
+  }
+
+  @override
+  Future<AppDataSnapshot> updateTransaction(Transaction transaction) {
+    updatedTransactions.add(transaction);
+    snapshot = snapshot.withReplacedTransaction(transaction);
+    return Future.value(snapshot);
+  }
+
+  @override
+  Future<AppDataSnapshot> deleteTransactions(List<String> transactionIds) {
+    deletedTransactionIds.addAll(transactionIds);
+    snapshot = snapshot.withoutTransactions(transactionIds.toSet());
     return Future.value(snapshot);
   }
 

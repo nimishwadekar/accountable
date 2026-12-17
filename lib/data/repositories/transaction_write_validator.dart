@@ -113,3 +113,54 @@ List<String> validateTransactionsForWrite(
   }
   return errors;
 }
+
+/// Validates an edit that replaces the stored transaction [original] with
+/// [updated] — the row's ID and created_at are preserved, so this checks the
+/// transaction itself plus the ledger the edit leaves behind. The edited ID
+/// is already part of the snapshot, so the duplicate-ID check does not
+/// apply; the account-closure rule runs against the mutated ledger.
+List<String> validateTransactionEditForWrite(
+  Transaction original,
+  Transaction updated,
+  AppDataSnapshot data, {
+  bool hasFullLedger = true,
+}) {
+  final errors = [...validateTransactionForWrite(updated, data)];
+  if (errors.isEmpty && hasFullLedger) {
+    final touchedAccountIds = <String?>{
+      original.sourceAccountId,
+      original.destinationAccountId,
+      updated.sourceAccountId,
+      updated.destinationAccountId,
+    }.whereType<String>().toSet();
+    errors.addAll(
+      validateAccountClosures(
+        data.withReplacedTransaction(updated),
+        accountIds: touchedAccountIds,
+      ).map((issue) => issue.message),
+    );
+  }
+  return errors;
+}
+
+/// Validates deleting [transactions] from [data]. Deleting a row changes
+/// end-of-day balances just like adding one, so the closing-balance rule
+/// runs against the ledger that remains.
+List<String> validateTransactionDeletionForWrite(
+  Iterable<Transaction> transactions,
+  AppDataSnapshot data, {
+  bool hasFullLedger = true,
+}) {
+  if (!hasFullLedger) return const [];
+  final removedIds = {for (final transaction in transactions) transaction.id};
+  final touchedAccountIds = <String>{
+    for (final transaction in transactions) ...[
+      if (transaction.sourceAccountId case final String id) id,
+      if (transaction.destinationAccountId case final String id) id,
+    ],
+  };
+  return validateAccountClosures(
+    data.withoutTransactions(removedIds),
+    accountIds: touchedAccountIds,
+  ).map((issue) => issue.message).toList();
+}

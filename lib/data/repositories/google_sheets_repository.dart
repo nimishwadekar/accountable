@@ -291,17 +291,7 @@ class GoogleSheetsAppDataRepository implements AppDataRepository {
     };
     await api.appendRows(GoogleSheetsRanges.transactions, [
       for (final transaction in transactions)
-        RuntimeTableSchemas.transactions.headers
-            .map(
-              (header) =>
-                  transactionToRow(
-                    transaction,
-                    current.currenciesById,
-                    accountCurrencies,
-                  )[header] ??
-                  '',
-            )
-            .toList(),
+        _transactionRowValues(transaction, current, accountCurrencies),
     ]);
     // The append succeeded; don't make that success depend on a second Sheets
     // read. AppShell reconciles derived history and reloads after the write.
@@ -311,6 +301,150 @@ class GoogleSheetsAppDataRepository implements AppDataRepository {
     _cachedSnapshot = updated;
     return updated;
   }
+
+  @override
+  Future<AppDataSnapshot> updateTransaction(Transaction transaction) async {
+    final current = await load();
+    final original = current.transactionsById[transaction.id];
+    if (original == null) {
+      throw StateError('Transaction ${transaction.id} does not exist.');
+    }
+    if (_sameTransactionData(original, transaction, current)) {
+      return current;
+    }
+    final validationErrors = validateTransactionEditForWrite(
+      original,
+      transaction,
+      current,
+    );
+    if (validationErrors.isNotEmpty) {
+      throw StateError(validationErrors.join(' '));
+    }
+    // Rows are identified by their transaction_id, never by position, so
+    // locate the row by scanning the ID column; a stale row index would
+    // otherwise silently corrupt a different transaction.
+    final row = await _findTransactionRow(transaction.id);
+    final accountCurrencies = {
+      for (final account in current.accounts) account.id: account.currencyId,
+    };
+    await api.updateRanges({
+      RuntimeTableSchemas.transactions.rowRange(row): [
+        _transactionRowValues(transaction, current, accountCurrencies),
+      ],
+    });
+    // One targeted confirmation instead of a full reload: the ID must now
+    // occupy exactly one row. A write aimed at a stale row index would leave
+    // two; a write that did not land would leave the ID unfindable.
+    final occurrences = await _countTransactionRows(transaction.id);
+    if (occurrences != 1) {
+      throw StateError(
+        'Sheets did not confirm the updated transaction ${transaction.id} '
+        '($occurrences rows carry the ID). Reload the data and check the '
+        'Transactions sheet.',
+      );
+    }
+    // The update succeeded; adopt it locally so saving re-reads nothing,
+    // matching addTransactions.
+    final updated = current.withReplacedTransaction(transaction);
+    _cachedSnapshot = updated;
+    return updated;
+  }
+
+  @override
+  Future<AppDataSnapshot> deleteTransactions(
+    List<String> transactionIds,
+  ) async {
+    final current = await load();
+    if (transactionIds.isEmpty) return current;
+    final removedIds = transactionIds.toSet();
+    final removedTransactions = [
+      for (final id in transactionIds)
+        current.transactionsById[id] ??
+            (throw StateError('Transaction $id does not exist.')),
+    ];
+    final validationErrors = validateTransactionDeletionForWrite(
+      removedTransactions,
+      current,
+    );
+    if (validationErrors.isNotEmpty) {
+      throw StateError(validationErrors.join(' '));
+    }
+    final rowIndexes = [
+      for (final id in transactionIds) await _findTransactionRow(id),
+    ];
+    await api.deleteRows(
+      sheetName: RuntimeTableSchemas.transactions.name,
+      rowIndexes: rowIndexes,
+    );
+    // Confirm the rows are gone: a deletion aimed at stale indexes would
+    // leave the deleted transactions in the sheet.
+    final remainingIds = await _remainingTransactionIds(removedIds);
+    if (remainingIds.isNotEmpty) {
+      throw StateError(
+        'Sheets did not confirm the deleted transactions: '
+        '${remainingIds.join(', ')}. Reload the data and check the '
+        'Transactions sheet.',
+      );
+    }
+    // The delete succeeded; adopt it locally so deleting re-reads nothing.
+    final updated = current.withoutTransactions(removedIds);
+    _cachedSnapshot = updated;
+    return updated;
+  }
+
+  /// Finds the 1-based sheet row holding [transactionId] by scanning the
+  /// transaction_id column. Row 1 is the header.
+  Future<int> _findTransactionRow(String transactionId) async {
+    final rows = await api.readRange(
+      RuntimeTableSchemas.transactions.columnScan('transaction_id'),
+    );
+    for (var index = 0; index < rows.length; index++) {
+      if (rows[index].isNotEmpty && rows[index][0] == transactionId) {
+        return index + 2;
+      }
+    }
+    throw StateError(
+      'Transaction $transactionId is not in the Transactions sheet. '
+      'Reload the data and try again.',
+    );
+  }
+
+  Future<int> _countTransactionRows(String transactionId) async {
+    final rows = await api.readRange(
+      RuntimeTableSchemas.transactions.columnScan('transaction_id'),
+    );
+    return [
+      for (final row in rows)
+        if (row.isNotEmpty && row[0] == transactionId) 1,
+    ].length;
+  }
+
+  Future<Set<String>> _remainingTransactionIds(Set<String> ids) async {
+    final rows = await api.readRange(
+      RuntimeTableSchemas.transactions.columnScan('transaction_id'),
+    );
+    final present = {
+      for (final row in rows)
+        if (row.isNotEmpty) row[0],
+    };
+    return ids.intersection(present);
+  }
+
+  static List<String> _transactionRowValues(
+    Transaction transaction,
+    AppDataSnapshot current,
+    Map<String, String> accountCurrencies,
+  ) => RuntimeTableSchemas.transactions.headers
+      .map(
+        (header) =>
+            transactionToRow(
+              transaction,
+              current.currenciesById,
+              accountCurrencies,
+            )[header] ??
+            '',
+      )
+      .toList();
 
   Future<MigrationBatchStatus> finalizeMigrationTransactions({
     DateTime? now,

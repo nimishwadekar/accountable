@@ -14,6 +14,9 @@ String _dateString(DateTime value) =>
     '${value.month.toString().padLeft(2, '0')}-'
     '${value.day.toString().padLeft(2, '0')}';
 
+DateTime _dateOnly(DateTime value) =>
+    DateTime.utc(value.year, value.month, value.day);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -921,6 +924,100 @@ void main() {
       expect(clearedClient.appendedRows, isEmpty);
     },
   );
+
+  test('reconciliation repairs deletes: stale early rows drop and survivors update', () async {
+    final source = await AssetAppDataRepository().load();
+    // Derive the stored daily tables from the full ledger first, the way
+    // maintenance would have left them.
+    final rebuildClient = _FakeSheetsClient({});
+    final ratesResponse = jsonEncode({
+      'rates': {'INR': 96.4},
+    });
+    await DailyMaintenanceService(
+      client: rebuildClient,
+      data: source,
+      httpClient: MockClient((_) async => http.Response(ratesResponse, 200)),
+    ).rebuild(yesterday: DateTime.utc(2026, 10, 12));
+    final storedRates = ModelParsers.parseExchangeRates(
+      csv.encode(
+        rebuildClient.replacedRanges[GoogleSheetsRanges.dailyExchangeRates]!,
+      ),
+    );
+    final storedBalances = ModelParsers.parseDailyAccountBalances(
+      csv.encode(
+        rebuildClient.replacedRanges[GoogleSheetsRanges.dailyAccountBalances]!,
+      ),
+      accounts: source.accountsById,
+      currencies: source.currenciesById,
+    );
+    final storedNetWorth = ModelParsers.parseDailyNetWorth(
+      csv.encode(
+        rebuildClient.replacedRanges[GoogleSheetsRanges.dailyNetWorth]!,
+      ),
+      source.currenciesById,
+    );
+
+    // Delete the only transaction dated 2026-10-10: the ledger now starts
+    // a day later, and every later chase_checking balance is off by 40.
+    final deleted = source.transactionsById['t001']!;
+    final postDelete = _copySnapshot(
+      source,
+      transactions: source.transactions
+          .where((transaction) => transaction.id != deleted.id)
+          .toList(),
+      exchangeRates: storedRates,
+      dailyAccountBalances: storedBalances,
+      dailyNetWorth: storedNetWorth,
+    );
+    final deleteClient = _FakeSheetsClient({});
+    final repaired = await DailyMaintenanceService(
+      client: deleteClient,
+      data: postDelete,
+      httpClient: MockClient((_) async => http.Response(ratesResponse, 200)),
+    ).reconcile(yesterday: DateTime.utc(2026, 10, 12));
+
+    // Stored rows before the new earliest transaction are dropped.
+    expect(
+      repaired.dailyAccountBalances.where(
+        (balance) => balance.date.isBefore(DateTime.utc(2026, 10, 11)),
+      ),
+      isEmpty,
+    );
+    expect(
+      repaired.dailyNetWorth.where(
+        (value) => value.date.isBefore(DateTime.utc(2026, 10, 11)),
+      ),
+      isEmpty,
+    );
+    // Surviving rows reflect the deletion: chase_checking keeps the 40 it
+    // no longer spends.
+    Money storedOn(DateTime date, String accountId) => storedBalances
+        .firstWhere(
+          (balance) =>
+              _dateOnly(balance.date) == date && balance.accountId == accountId,
+        )
+        .balance;
+    Money repairedOn(DateTime date, String accountId) => repaired
+        .dailyAccountBalances
+        .firstWhere(
+          (balance) =>
+              _dateOnly(balance.date) == date && balance.accountId == accountId,
+        )
+        .balance;
+    expect(
+      repairedOn(DateTime.utc(2026, 10, 12), 'chase_checking').minorUnits,
+      storedOn(DateTime.utc(2026, 10, 12), 'chase_checking').minorUnits +
+          deleted.sourceAmount!.minorUnits,
+    );
+    expect(repaired.changed, isTrue);
+    expect(
+      deleteClient.replacedRanges.keys,
+      containsAll([
+        GoogleSheetsRanges.dailyAccountBalances,
+        GoogleSheetsRanges.dailyNetWorth,
+      ]),
+    );
+  });
 
   test(
     'reconciliation skips writes when stored derived values are current',
