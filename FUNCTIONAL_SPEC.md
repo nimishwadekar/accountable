@@ -579,7 +579,7 @@ The access token is short-lived (about an hour), scoped to the single connected 
 
 Launch daily-table maintenance is a two-tier pass chosen by the caller:
 
-- **Catch-up (the common path)** appends only the days after the daily-processed-through checkpoint. When the checkpoint is current it reads, writes, and computes nothing beyond the structural baseline check; when a new day is pending it fetches that day's provider rates with one range request, appends the missing change-point rows, advances the checkpoint, and adopts the appended rows into the in-memory snapshot without re-reading the spreadsheet. The structural baseline check (which offers the explicit rebuild dialog) still runs even when the checkpoint is current.
+- **Catch-up (the common path)** appends only the days after the daily-processed-through checkpoint. When the checkpoint is current it reads, writes, and computes nothing beyond the structural baseline check; when a new day is pending it fetches that day's provider rates with one range request, appends the missing change-point rows, advances the checkpoint, and adopts the appended rows into the in-memory snapshot without re-reading the spreadsheet. The provider fetch runs concurrently with the stored-row-ID scan, the three daily-table appends are issued together, and the checkpoint advances with one batched metadata write — a pending day costs three round trips of wall-clock time instead of seven. The structural baseline check (which offers the explicit rebuild dialog) still runs even when the checkpoint is current.
 - **Full reconcile (repair path)** recomputes the entire history and replaces derived rows whose values changed. It runs when a write dated on or before the checkpoint was saved (a backdated write), after transaction migration, and from explicit repair flows. Manual data refreshes download fresh source data first and then run the cheap catch-up pass.
 
 Daily-table maintenance is idempotent:
@@ -834,7 +834,7 @@ A dependent table is not parsed when any dependency has validation errors. Valid
 - [ ] Unauthorized accounts are rejected before Sheets access.
 - [ ] OAuth uses the authorized localhost port 9000 during development.
 - [ ] Daily freshness checks read only date columns.
-- [ ] Catch-up is sequential and idempotent.
+- [ ] Catch-up is idempotent: its independent requests run concurrently, and the checkpoint only advances after every append settles.
 - [ ] Transaction append is row-based.
 - [ ] Full rebuild requires confirmation.
 - [ ] Rebuilt daily tables are reloaded independently.

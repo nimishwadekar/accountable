@@ -450,6 +450,31 @@ void main() {
   );
 
   test(
+    'catch-up advances the checkpoint with one batched metadata write',
+    () async {
+      final source = await AssetAppDataRepository().load();
+      final data = _copySnapshot(source, transactions: const []);
+      final client = _FakeSheetsClient({});
+
+      await DailyMaintenanceService(
+        client: client,
+        data: data,
+      ).catchUp(yesterday: DateTime.utc(2026, 10, 13));
+
+      // The updated key set is always a superset of the loaded Metadata table
+      // (catch-up requires the checkpoint key to exist), so the write is one
+      // batched update — no read-first round trip, no full-table replace.
+      expect(client.updateCalls, [GoogleSheetsRanges.metadata]);
+      expect(
+        client.updatedRanges[GoogleSheetsRanges.metadata]!
+            .where((row) => row.first == dailyProcessedThroughMetadataKey)
+            .single[1],
+        '2026-10-13',
+      );
+    },
+  );
+
+  test(
     'net-worth rebuild is a no-op for an inverted default date window',
     () async {
       final data = await AssetAppDataRepository().load();
@@ -1240,6 +1265,88 @@ void main() {
     },
   );
 
+  test('catch-up issues its table appends concurrently', () async {
+    final data = _copySnapshotWithDay13Expense(
+      await AssetAppDataRepository().load(),
+    );
+    final client = _GatedSheetsClient()
+      ..gateAppend(GoogleSheetsRanges.dailyExchangeRates)
+      ..gateAppend(GoogleSheetsRanges.dailyAccountBalances)
+      ..gateAppend(GoogleSheetsRanges.dailyNetWorth);
+    final pending = DailyMaintenanceService(
+      client: client,
+      data: data,
+      httpClient: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'rates': {'INR': 96.4},
+          }),
+          200,
+        ),
+      ),
+    ).catchUp(yesterday: DateTime.utc(2026, 10, 13));
+
+    // Let the provider prefetch, the ID scan, and the computations finish.
+    // All three appends must then be recorded while their gates are still
+    // closed: awaiting each append before issuing the next would leave only
+    // the first call here.
+    for (var i = 0; i < 20; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(
+      client.appendCalls,
+      containsAll([
+        GoogleSheetsRanges.dailyExchangeRates,
+        GoogleSheetsRanges.dailyAccountBalances,
+        GoogleSheetsRanges.dailyNetWorth,
+      ]),
+      reason: 'All three table appends must be in flight at once.',
+    );
+
+    client.releaseAppends();
+    await pending;
+  });
+
+  test(
+    'catch-up fetches provider rates while scanning stored row IDs',
+    () async {
+      final data = _copySnapshotWithDay13Expense(
+        await AssetAppDataRepository().load(),
+      );
+      final client = _GatedSheetsClient()..gateIdScan();
+      final frankfurterRequests = <String>[];
+      final pending = DailyMaintenanceService(
+        client: client,
+        data: data,
+        httpClient: MockClient((request) {
+          frankfurterRequests.add(request.url.toString());
+          return Future.value(
+            http.Response(
+              jsonEncode({
+                'rates': {'INR': 96.4},
+              }),
+              200,
+            ),
+          );
+        }),
+      ).catchUp(yesterday: DateTime.utc(2026, 10, 13));
+
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      // The ID scan is still parked on its gate, so the provider request can
+      // only have been issued concurrently with it. A sequential pass would
+      // either still be waiting for the scan (no provider request) or would
+      // not have started the scan at all (no scan call).
+      expect(client.idScanCalls, 1);
+      expect(client.idScanPending, isTrue);
+      expect(frankfurterRequests, isNotEmpty);
+
+      client.releaseIdScan();
+      await pending;
+    },
+  );
+
   test('rebuild replaces all three derived tables', () async {
     final data = await AssetAppDataRepository().load();
     final client = _FakeSheetsClient({});
@@ -1421,7 +1528,11 @@ void main() {
     'catch-up resumes after a partial write without duplicate change rows',
     () async {
       final source = await AssetAppDataRepository().load();
-      final client = _ResumableSheetsClient();
+      // The balances append fails mid-flight while the concurrent rates and
+      // net-worth appends land — a deterministic partial tail, exactly what
+      // a dropped request leaves behind in production.
+      final client = _ResumableSheetsClient()
+        ..failOnAppendRange = GoogleSheetsRanges.dailyAccountBalances;
       final httpClient = MockClient(
         (_) async => http.Response(
           jsonEncode({
@@ -1460,7 +1571,7 @@ void main() {
         throwsStateError,
       );
 
-      client.failOnAppendNumber = null;
+      client.failOnAppendRange = null;
       final reloadedData = AppDataSnapshot(
         accounts: data.accounts,
         categories: data.categories,
@@ -1556,6 +1667,32 @@ AppDataSnapshot _copySnapshot(
   );
 }
 
+/// A snapshot with one expense on 2026-10-13 and the checkpoint at
+/// 2026-10-12, so a catch-up through 2026-10-13 has exactly one pending day
+/// that produces rate, balance, and net-worth appends.
+AppDataSnapshot _copySnapshotWithDay13Expense(AppDataSnapshot source) {
+  final day13 = DateTime.utc(2026, 10, 13);
+  final checking = source.accountsById['chase_checking']!;
+  final expense = Transaction(
+    id: 'day13-expense',
+    createdAt: day13,
+    date: day13,
+    type: TransactionType.expense,
+    sourceAmount: const Money(minorUnits: 100, currencyId: 'USD'),
+    sourceAccountId: checking.id,
+    destinationAmount: null,
+    destinationAccountId: null,
+    categoryId: 'food_drink',
+    tagId: 'boston',
+    description: 'Day 13 expense',
+  );
+  return _copySnapshot(
+    source,
+    transactions: [...source.transactions, expense],
+    dailyProcessedThrough: DateTime.utc(2026, 10, 12),
+  );
+}
+
 class _ResumableSheetsClient extends SheetsTableClient {
   final Map<String, List<List<String>>> tables = {
     'DailyExchangeRates!A:A': [
@@ -1597,15 +1734,16 @@ class _ResumableSheetsClient extends SheetsTableClient {
 
   final List<List<String>> appendedRows = [];
   final Map<String, List<List<String>>> replacedRanges = {};
-  int appendCount = 0;
-  int? failOnAppendNumber = 2;
+
+  /// The table whose append fails, simulating a request that never landed.
+  /// The whole table's append throws before any of its rows is recorded,
+  /// matching the one-request-per-table granularity of the real client —
+  /// and keeping the partial state deterministic under the concurrent
+  /// appends, where per-row failure injection would interleave.
+  String? failOnAppendRange;
 
   @override
   Future<void> appendRow(String range, List<String> values) async {
-    appendCount++;
-    if (appendCount == failOnAppendNumber) {
-      throw StateError('Injected partial-write failure.');
-    }
     appendedRows.add(values);
     final dateRange = switch (range) {
       'DailyExchangeRates!A:F' => 'DailyExchangeRates!B:B',
@@ -1626,6 +1764,16 @@ class _ResumableSheetsClient extends SheetsTableClient {
   }
 
   @override
+  Future<void> appendRows(String range, List<List<String>> values) async {
+    if (range == failOnAppendRange) {
+      throw StateError('Injected partial-write failure.');
+    }
+    for (final value in values) {
+      await appendRow(range, value);
+    }
+  }
+
+  @override
   Future<Map<String, List<List<String>>>> batchReadRanges(
     List<String> ranges,
   ) async {
@@ -1640,6 +1788,62 @@ class _ResumableSheetsClient extends SheetsTableClient {
   Future<void> replaceRange(String range, List<List<String>> values) async {
     replacedRanges[range] = values;
   }
+
+  @override
+  Future<void> updateRanges(Map<String, List<List<String>>> ranges) async {
+    for (final entry in ranges.entries) {
+      replacedRanges[entry.key] = entry.value;
+    }
+  }
+}
+
+/// A Sheets client whose stored-ID scan and table appends can be parked
+/// mid-flight, for asserting that independent catch-up requests run
+/// concurrently instead of one-after-the-other.
+class _GatedSheetsClient extends SheetsTableClient {
+  Completer<void>? _idScanGate;
+  final Map<String, Completer<void>> _appendGates = {};
+  final List<String> appendCalls = [];
+  int idScanCalls = 0;
+
+  void gateIdScan() => _idScanGate = Completer<void>();
+  bool get idScanPending => !(_idScanGate?.isCompleted ?? true);
+  void releaseIdScan() => _idScanGate?.complete();
+
+  void gateAppend(String range) => _appendGates[range] = Completer<void>();
+  void releaseAppends() {
+    for (final gate in _appendGates.values) {
+      if (!gate.isCompleted) gate.complete();
+    }
+  }
+
+  @override
+  Future<void> appendRow(String range, List<String> values) async {}
+
+  @override
+  Future<void> appendRows(String range, List<List<String>> values) {
+    appendCalls.add(range);
+    final gate = _appendGates[range] ?? (Completer<void>()..complete());
+    return gate.future;
+  }
+
+  @override
+  Future<Map<String, List<List<String>>>> batchReadRanges(List<String> ranges) {
+    idScanCalls++;
+    final empty = {for (final range in ranges) range: const <List<String>>[]};
+    final gate = _idScanGate;
+    if (gate == null) return Future.value(empty);
+    return gate.future.then((_) => empty);
+  }
+
+  @override
+  Future<List<List<String>>> readRange(String range) async => const [];
+
+  @override
+  Future<void> replaceRange(String range, List<List<String>> values) async {}
+
+  @override
+  Future<void> updateRanges(Map<String, List<List<String>>> ranges) async {}
 }
 
 class _FakeSheetsClient extends SheetsTableClient {
@@ -1648,6 +1852,12 @@ class _FakeSheetsClient extends SheetsTableClient {
   final Map<String, List<List<String>>> tables;
   final List<List<String>> appendedRows = [];
   final Map<String, List<List<String>>> replacedRanges = {};
+
+  /// Ranges written through batched updates, in call order — distinguished
+  /// from [replacedRanges] so tests can assert a write skipped the
+  /// read-first full-replace path.
+  final List<String> updateCalls = [];
+  final Map<String, List<List<String>>> updatedRanges = {};
 
   @override
   Future<void> appendRow(String range, List<String> values) async {
@@ -1669,5 +1879,15 @@ class _FakeSheetsClient extends SheetsTableClient {
   Future<void> replaceRange(String range, List<List<String>> values) async {
     tables[range] = values;
     replacedRanges[range] = values;
+  }
+
+  @override
+  Future<void> updateRanges(Map<String, List<List<String>>> ranges) async {
+    for (final entry in ranges.entries) {
+      updateCalls.add(entry.key);
+      tables[entry.key] = entry.value;
+      replacedRanges[entry.key] = entry.value;
+      updatedRanges[entry.key] = entry.value;
+    }
   }
 }

@@ -65,15 +65,26 @@ class DailyMaintenanceService {
     return _dateOnly(value);
   }
 
+  /// Advances the checkpoint with one batched write.
+  ///
+  /// The updated key set is always a superset of the loaded Metadata table:
+  /// every caller must have passed [_requireProcessedThrough], so the
+  /// checkpoint key already exists in [data.metadata], and the app never
+  /// removes metadata keys. The write can therefore never shrink the table —
+  /// an update extends into empty cells when a key is new — and the
+  /// read-first round trip a full replace pays just to detect a shrinking
+  /// table would always find nothing to clear.
   Future<void> _writeProcessedThrough(DateTime date) async {
     final normalized = _dateOnly(date);
     final updatedMetadata = Map<String, String>.of(data.metadata)
       ..[dailyProcessedThroughMetadataKey] = _dateString(normalized);
-    await client.replaceRange(GoogleSheetsRanges.metadata, [
-      RuntimeTableSchemas.metadata.headers,
-      for (final key in updatedMetadata.keys.toList()..sort())
-        [key, updatedMetadata[key]!],
-    ]);
+    await client.updateRanges({
+      GoogleSheetsRanges.metadata: [
+        RuntimeTableSchemas.metadata.headers,
+        for (final key in updatedMetadata.keys.toList()..sort())
+          [key, updatedMetadata[key]!],
+      ],
+    });
     _processedThroughOverride = normalized;
   }
 
@@ -85,6 +96,11 @@ class DailyMaintenanceService {
   /// cheap launch-time pass: it costs one day of work when the checkpoint is
   /// behind and nothing at all when it is current. It cannot correct rows
   /// inside the processed range — use [reconcile] for that.
+  ///
+  /// A pending day costs three round trips of wall-clock time: the provider
+  /// prefetch runs concurrently with the stored-ID scan, the three table
+  /// appends are issued together, and the checkpoint advances with a single
+  /// batched write.
   Future<DailyMaintenanceResult> catchUp({required DateTime yesterday}) async {
     _rateResponsesByDate.clear();
     final endDate = _dateOnly(yesterday);
@@ -117,11 +133,18 @@ class DailyMaintenanceService {
       return _resultFor(endDate);
     }
 
-    await _prefetchRatesForRange(startDate: appendStart, endDate: endDate);
-    // Read the stored row IDs from the spreadsheet rather than the snapshot:
-    // a prior append may have written a partial tail after this snapshot was
+    // The provider rate prefetch and the stored-ID scan are independent
+    // requests; run them concurrently so the slower one hides behind the
+    // other. Future.wait without eagerError surfaces the first error only
+    // after both requests have settled, so neither is abandoned mid-flight.
+    // The ID scan reads the spreadsheet rather than the snapshot: a prior
+    // append may have written a partial tail after this snapshot was
     // loaded, and duplicating a deterministic row ID would corrupt history.
-    final existingIds = await _readDailyIds();
+    final results = await Future.wait<Object?>([
+      _prefetchRatesForRange(startDate: appendStart, endDate: endDate),
+      _readDailyIds(),
+    ]);
+    final existingIds = results[1] as Map<String, Set<String>>;
     // _notAlreadyStored mutates these sets while deduping the appends, so the
     // stored-tail check must run before any of those passes.
     final storedTailIsKnown = _storedTailIsKnown(existingIds);
@@ -150,11 +173,6 @@ class DailyMaintenanceService {
       ),
     );
     final missingRates = _notAlreadyStored(changedRates, existingIds['rates']!);
-    if (missingRates.isNotEmpty) {
-      await client.appendRows(GoogleSheetsRanges.dailyExchangeRates, [
-        for (final rate in missingRates) _exchangeRateRow(rate),
-      ]);
-    }
     final rateIndex = _LatestExchangeRateIndex(rates);
 
     final balances = _balancesThrough(
@@ -172,11 +190,6 @@ class DailyMaintenanceService {
       changedBalances,
       existingIds['balances']!,
     );
-    if (missingBalances.isNotEmpty) {
-      await client.appendRows(GoogleSheetsRanges.dailyAccountBalances, [
-        for (final balance in missingBalances) _balanceRow(balance),
-      ]);
-    }
 
     // A tail may already contain some account-balance rows from a prior
     // partial write. Merge by deterministic row ID so those rows are not
@@ -204,11 +217,25 @@ class DailyMaintenanceService {
       changedNetWorths,
       existingIds['netWorth']!,
     );
-    if (missingNetWorths.isNotEmpty) {
-      await client.appendRows(GoogleSheetsRanges.dailyNetWorth, [
-        for (final netWorth in missingNetWorths) _netWorthRow(netWorth),
-      ]);
-    }
+    // The three appends write different tables and none depends on another's
+    // result, so issue them together and wait for all of them before
+    // advancing the checkpoint. A failure mid-flight leaves a partial tail —
+    // exactly the state the stored-ID scan above recovers from on the next
+    // pass.
+    await Future.wait([
+      if (missingRates.isNotEmpty)
+        client.appendRows(GoogleSheetsRanges.dailyExchangeRates, [
+          for (final rate in missingRates) _exchangeRateRow(rate),
+        ]),
+      if (missingBalances.isNotEmpty)
+        client.appendRows(GoogleSheetsRanges.dailyAccountBalances, [
+          for (final balance in missingBalances) _balanceRow(balance),
+        ]),
+      if (missingNetWorths.isNotEmpty)
+        client.appendRows(GoogleSheetsRanges.dailyNetWorth, [
+          for (final netWorth in missingNetWorths) _netWorthRow(netWorth),
+        ]),
+    ]);
     await _writeProcessedThrough(endDate);
     // The appended rows are exact, but the untouched tail is only known from
     // the loaded snapshot. Filter the snapshot's rows to the IDs the
